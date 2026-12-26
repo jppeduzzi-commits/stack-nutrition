@@ -57,6 +57,10 @@ export default function StrategyPage({
   onTrainingTimeChange,
   carbTiming,
   onCarbTimingChange,
+  phase,
+  onPhaseChange,
+  autoLog,
+  onAutoLogChange,
 }) {
   const [draft, setDraft] = useState(inputs);
   const [adjustOpen, setAdjustOpen] = useState(!targets.calories); // open until targets are set
@@ -90,6 +94,7 @@ export default function StrategyPage({
           <MacroStat macro="protein" value={targets.proteinG} onChange={setTargetField("proteinG")} />
           <MacroStat macro="carb" value={targets.carbG} onChange={setTargetField("carbG")} />
           <MacroStat macro="fat" value={targets.fatG} onChange={setTargetField("fatG")} />
+          <MacroStat macro="fiber" value={targets.fiberG || 0} onChange={setTargetField("fiberG")} />
         </div>
 
         <button
@@ -116,6 +121,7 @@ export default function StrategyPage({
               <MiniField label="Protein (g/lb)" value={draft.proteinRatio} onChange={setField("proteinRatio")} step="0.1" />
               <MiniField label="Fat (% cal)" value={draft.fatPct} onChange={setField("fatPct")} />
               <MiniField label="Calories" value={draft.calories} onChange={setField("calories")} />
+              <MiniField label="Fiber (g)" value={draft.fiberG ?? 30} onChange={setField("fiberG")} />
             </div>
             <button
               onClick={() => onRecalc(draft)}
@@ -165,6 +171,24 @@ export default function StrategyPage({
             {fmt(pctTotal)}% of day {pctOk ? "✓" : "(unlock a meal to reach 100%)"}
           </div>
         </div>
+      </section>
+
+      <section style={card}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+          <div style={sectionLabel}>Phase &amp; auto-log</div>
+          <button
+            onClick={() => onAutoLogChange(!autoLog)}
+            aria-pressed={!!autoLog}
+            style={{ border: `1.5px solid ${autoLog ? "#0a0a0a" : "#e8e8e8"}`, background: autoLog ? "#0a0a0a" : "#fff", color: autoLog ? "#fff" : "#888", borderRadius: 16, padding: "6px 12px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}
+          >
+            Auto-log {autoLog ? "on" : "off"}
+          </button>
+        </div>
+        <div style={{ fontSize: 11, fontWeight: 600, color: "#888", lineHeight: 1.5, marginBottom: 10 }}>
+          Same meals every day? The plan logs itself from the phase start date. Delete or edit a meal on a
+          given day to log an exception — the plan itself doesn&rsquo;t change.
+        </div>
+        <PhaseFields phase={phase} onChange={onPhaseChange} />
       </section>
 
       <section style={card}>
@@ -309,5 +333,27 @@ function PctField({ value, name, onCommit }) {
   return (
     <input type="number" inputMode="numeric" min="0" max="100" value={v} aria-label={`${name} percent of day`} onFocus={(e) => e.target.select()}
       onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} style={{ ...inputStyle, width: 64 }} />
+  );
+}
+
+function PhaseFields({ phase, onChange }) {
+  const p = phase || { startDate: "", startWeight: "", goalWeight: "", targetRate: "" };
+  const set = (key, type) => (e) => {
+    const raw = e.target.value;
+    onChange({ ...p, [key]: type === "date" ? raw : raw === "" ? "" : Number(raw) });
+  };
+  const field = (name, key, type = "number", step = "1") => (
+    <div>
+      <div style={{ fontSize: 9, fontWeight: 700, color: "#888", marginBottom: 3 }}>{name}</div>
+      <input type={type} step={step} value={p[key] ?? ""} onChange={set(key, type)} onFocus={(e) => e.target.select?.()} style={{ ...inputStyle, width: "100%" }} />
+    </div>
+  );
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))", gap: 8 }}>
+      {field("Start date", "startDate", "date")}
+      {field("Start wt (lb)", "startWeight")}
+      {field("Goal wt (lb)", "goalWeight")}
+      {field("Loss (lb/wk)", "targetRate", "number", "0.1")}
+    </div>
   );
 }

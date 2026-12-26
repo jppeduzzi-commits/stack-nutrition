@@ -7,6 +7,8 @@ import { fmtChange, fmtLb, weightTrend } from "@/lib/weight";
 import MacroSummary from "./MacroSummary";
 import WeightCard from "./WeightCard";
 import HistoryPage from "./HistoryPage";
+import AveragesCard from "./AveragesCard";
+import DailyCard from "./DailyCard";
 
 const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 14, padding: 14 };
 const label = { fontSize: 10, fontWeight: 800, color: "#bbb", letterSpacing: "0.1em", textTransform: "uppercase" };
@@ -14,7 +16,7 @@ const arrow = { border: "1.5px solid #e8e8e8", background: "#fff", borderRadius:
 const DAY = { met: ["#0a0a0a", "#fff", "✓"], off: ["#fff", "#0a0a0a", "–"], missed: ["#f5f5f5", "#bbb", ""], notarget: ["#f5f5f5", "#bbb", "?"], today: ["#fff", "#888", "•"], future: ["#fff", "#ddd", ""] };
 const short = (key) => parseKey(key).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
-export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, days, today, targets, onOpenDay, onSetTargets }) {
+export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, days, today, targets, onOpenDay, onSetTargets, steps, photos, phase, onSaveSteps, onDeleteSteps, onSavePhoto, onDeletePhoto }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={label}>Today</div>
@@ -22,7 +24,9 @@ export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, d
       {!(targets.calories > 0) && (
         <button onClick={onSetTargets} style={{ ...card, fontSize: 13, fontWeight: 800, cursor: "pointer", color: "#0a0a0a" }}>Set your daily targets on Strategy →</button>
       )}
+      <AveragesCard days={days} weights={weights} steps={steps} phase={phase} today={today} />
       <WeightCard weights={weights} today={today} onSave={onSaveWeight} onDelete={onDeleteWeight} />
+      <DailyCard steps={steps} photos={photos} today={today} onSaveSteps={onSaveSteps} onDeleteSteps={onDeleteSteps} onSavePhoto={onSavePhoto} onDeletePhoto={onDeletePhoto} />
       <WeeklyRecap weights={weights} days={days} today={today} onOpenDay={onOpenDay} />
       <div style={{ ...label, marginTop: 8 }}>History</div>
       <HistoryPage days={days} today={today} onOpen={onOpenDay} />

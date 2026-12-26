@@ -5,6 +5,7 @@ const ROWS = [
   ["protein", "Protein", "p", "proteinG"],
   ["carb", "Carbs", "c", "carbG"],
   ["fat", "Fat", "f", "fatG"],
+  ["fiber", "Fiber", "fi", "fiberG"],
 ];
 
 // Eaten vs. target, shared by the dashboard and the food log.

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { matchesQuery } from "@/lib/foods";
 
 const inputStyle = {
   width: "100%",
@@ -45,7 +46,7 @@ export default function FoodSearch({ list, value, onChange, placeholder }) {
   }, [open, selected]);
 
   const q = query.trim().toLowerCase();
-  const matches = (q ? list.filter((f) => f.name.toLowerCase().includes(q)) : list).slice(0, MAX_RESULTS);
+  const matches = (q ? list.filter((f) => matchesQuery(f.name, q)) : list).slice(0, MAX_RESULTS);
 
   const pick = (food) => {
     onChange(food.id);

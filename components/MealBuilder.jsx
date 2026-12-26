@@ -43,7 +43,7 @@ const ALL_ROLES = ["protein", "carb", "fat"];
 // Those extra picks are fixed-quantity and just get subtracted from the
 // meal's target before the primary is solved for.
 function MacroSection({ macro, foods, foodLookup, primaryValue, onPrimaryChange, extras, onAddExtra, onUpdateExtra, onRemoveExtra, allFoods, resultGrams, resultLabel }) {
-  const fmt = (n) => (Number.isFinite(n) ? Math.round(n * 10) / 10 : "—");
+  const fmt = (n) => (Number.isFinite(n) ? Math.round(n) : "—");
   return (
     <section style={card}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { matchesQuery } from "@/lib/foods";
 
 const inputStyle = {
   width: "100%",
@@ -68,13 +69,13 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
   }, [query]);
 
   const q = query.trim().toLowerCase();
-  const localMatches = q ? localList.filter((f) => f.name.toLowerCase().includes(q)).slice(0, MAX_LOCAL) : [];
+  const localMatches = q ? localList.filter((f) => matchesQuery(f.name, q)).slice(0, MAX_LOCAL) : [];
 
   const remoteMatches = q.length < 2 ? [] : remoteResults;
 
   const pickLocal = (food) => {
     // Carries its own macros too, so it fully replaces a branded pick's values.
-    onChange({ food: food.id, name: food.name, p: food.p, c: food.c, f: food.f, servingSizeG: null, servingLabel: null });
+    onChange({ food: food.id, name: food.name, p: food.p, c: food.c, f: food.f, fi: food.fi || 0, servingSizeG: null, servingLabel: null });
     setQuery(food.name);
     setOpen(false);
   };
@@ -86,6 +87,7 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
       p: food.p,
       c: food.c,
       f: food.f,
+      fi: food.fi || 0,
       servingSizeG: food.servingSizeG ?? null,
       servingLabel: food.servingLabel ?? null,
     });

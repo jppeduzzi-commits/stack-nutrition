@@ -800,6 +800,9 @@ export default function App() {
                 })
               }
               onDeleteCustomFood={(id) => setCustomFoods((prev) => prev.filter((x) => x.id !== id))}
+              savedMeals={savedMeals}
+              onSaveRecipe={(recipe) => setSavedMeals((prev) => [...prev.filter((x) => x.name.toLowerCase() !== recipe.name.toLowerCase()), recipe])}
+              onDeleteRecipe={(id) => setSavedMeals((prev) => prev.filter((x) => x.id !== id))}
               saving={saving > 0}
               onSaveEntry={saveEntry}
               onDeleteEntry={deleteEntry}
@@ -808,7 +811,7 @@ export default function App() {
               onRestoreMeal={restoreMeal}
             />
           ) : activeTab === "more" ? (
-            <MorePage person={person} onSwitch={switchPerson} onDelete={deletePerson} />
+            <MorePage person={person} onSwitch={switchPerson} onDelete={deletePerson} onNavigate={(t) => { setLogReturn(null); setActiveTab(t); }} customFoodCount={customFoods.length} recipeCount={savedMeals.length} />
           ) : activeTab === "strategy" ? (
             <StrategyPage
               inputs={inputs}
@@ -829,6 +832,11 @@ export default function App() {
               onCarbTimingChange={setCarbTiming}
               phase={phase}
               onPhaseChange={setPhase}
+              days={days}
+              weights={weights}
+              steps={steps}
+              today={today}
+              maintenance={calculateTargets(inputs).maintenance}
               autoLog={autoLog}
               onAutoLogChange={(v) => {
                 setAutoLog(v);

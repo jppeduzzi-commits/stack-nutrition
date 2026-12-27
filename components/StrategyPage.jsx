@@ -5,6 +5,8 @@ import { MAX_MEALS, MEAL_NAMES, pctSum } from "@/lib/meals";
 import MacroBadge from "./MacroBadge";
 import TargetCalculator from "./TargetCalculator";
 import { calculateTargets } from "@/lib/solver";
+import { averagesSummary } from "@/lib/averages";
+import { shiftKey } from "@/lib/log";
 
 const card = {
   background: "#fff",
@@ -60,6 +62,11 @@ export default function StrategyPage({
   onCarbTimingChange,
   phase,
   onPhaseChange,
+  days,
+  weights,
+  steps,
+  today,
+  maintenance,
   autoLog,
   onAutoLogChange,
 }) {
@@ -92,9 +99,14 @@ export default function StrategyPage({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div>
+        <div style={{ fontSize: 22, fontWeight: 900, letterSpacing: "-0.02em" }}>Strategy &amp; settings</div>
+        <div style={{ fontSize: 12, fontWeight: 600, color: "#888", marginTop: 2 }}>Goal, weekly check-in, program targets, and your auto-log plan — one place.</div>
+      </div>
+      <CheckInPanel phase={phase} days={days} weights={weights} steps={steps} today={today} targets={targets} maintenance={maintenance} onEditTargets={onEditTargets} onPhaseChange={onPhaseChange} />
       <section style={card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
-          <div style={sectionLabel}>Daily targets</div>
+          <div style={sectionLabel}>Program targets · daily</div>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             {isManual && <span style={{ fontSize: 9, fontWeight: 800, color: "#F59E0B", letterSpacing: "0.08em" }}>MANUAL</span>}
             <input type="number" aria-label="Calories per day" value={Math.round(targets.calories)} onChange={setTargetField("calories")} onFocus={(e) => e.target.select()} style={{ ...inputStyle, width: 84, textAlign: "right" }} />
@@ -161,7 +173,7 @@ export default function StrategyPage({
 
       <section style={card}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-          <div style={sectionLabel}>Phase &amp; auto-log</div>
+          <div style={sectionLabel}>Goal &amp; auto-log plan</div>
           <button
             onClick={() => onAutoLogChange(!autoLog)}
             aria-pressed={!!autoLog}
@@ -178,7 +190,7 @@ export default function StrategyPage({
       </section>
 
       <section style={card}>
-        <div style={{ ...sectionLabel, marginBottom: 8 }}>Carb &amp; fat timing</div>
+        <div style={{ ...sectionLabel, marginBottom: 8 }}>Meal timing</div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <div>
             <div style={{ fontSize: 9, fontWeight: 700, color: "#888", marginBottom: 3 }}>Training time</div>
@@ -218,6 +230,103 @@ export default function StrategyPage({
         </div>
       </section>
     </div>
+  );
+}
+
+
+// Weekly check-in: compare actual rate with goal rate and offer a carb
+// adjustment (protein/fat held constant, per Josh's method). Accepting
+// applies it to targets; declining changes nothing. Next check-in is
+// counted in 7-day cycles from the phase start.
+function CheckInPanel({ phase, days, weights, steps, today, targets, maintenance, onEditTargets, onPhaseChange }) {
+  const [dismissed, setDismissed] = useState(false);
+  const summary = averagesSummary({ days: days || {}, weights: weights || {}, steps: steps || {}, phase, today });
+  const p = summary.phase;
+  const type = ["gain", "maintain"].includes(phase?.type) ? phase.type : "cut";
+  const goal = Number(phase?.goalWeight) || 0;
+  const rate = Number(phase?.targetRate) || 0;
+  const startWeight = Number(phase?.startWeight) || summary.weightAvg || 0;
+  const ratePct = startWeight > 0 && rate > 0 ? (rate / startWeight) * 100 : null;
+  let nextCheckIn = null;
+  if (phase?.startDate && today) {
+    let d = phase.startDate;
+    while (d <= today) d = shiftKey(d, 7);
+    nextCheckIn = d;
+  }
+  const due = phase?.startDate && today >= shiftKey(phase.startDate, 7) && !dismissed;
+  const carbCut = p?.signal?.carbCut || 0;
+  const suggestedCarbs = carbCut ? Math.max(0, Math.round(targets.carbG - carbCut)) : null;
+  const eta = p?.weeksLeft ? shiftKey(today, Math.ceil(p.weeksLeft) * 7) : null;
+  const programStyle = phase?.programStyle || "coached";
+
+  return (
+    <section style={{ ...card, borderColor: due ? "#0a0a0a" : "#e8e8e8" }} aria-label="Goal and weekly check-in">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <div style={sectionLabel}>Goal &amp; weekly check-in</div>
+        <div style={{ fontSize: 11, fontWeight: 800, color: due ? "#047857" : "#999" }}>
+          {nextCheckIn ? (due ? "Check-in available" : `Next check-in ${nextCheckIn}`) : "Set a phase start to begin check-ins"}
+        </div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8, marginTop: 12 }}>
+        <div style={{ background: "#fafafa", border: "1px solid #eee", borderRadius: 12, padding: 12 }}>
+          <div style={sectionLabel}>{type === "gain" ? "Gain to cap" : type === "maintain" ? "Maintain" : "Cut to"}</div>
+          <div style={{ fontSize: 24, fontWeight: 900, marginTop: 4 }}>{goal > 0 ? `${goal} lb` : "—"}</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#888" }}>{p?.toGoal > 0.05 ? `${p.toGoal.toFixed(1)} lb to go` : "Goal weight"}</div>
+        </div>
+        <div style={{ background: "#fafafa", border: "1px solid #eee", borderRadius: 12, padding: 12 }}>
+          <div style={sectionLabel}>Goal rate</div>
+          <div style={{ fontSize: 24, fontWeight: 900, marginTop: 4 }}>{rate > 0 ? `${rate} lb/wk` : "—"}</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#888" }}>{ratePct ? `${ratePct.toFixed(2)}% body weight/wk` : "Set rate below"}{eta ? ` · ETA ${eta}` : ""}</div>
+        </div>
+        <div style={{ background: "#fafafa", border: "1px solid #eee", borderRadius: 12, padding: 12 }}>
+          <div style={sectionLabel}>Est. expenditure</div>
+          <div style={{ fontSize: 24, fontWeight: 900, marginTop: 4 }}>
+            {summary.adaptive ? Math.round(summary.adaptive.tdee).toLocaleString() : maintenance > 0 ? Math.round(maintenance).toLocaleString() : "—"}
+            <span style={{ fontSize: 11, color: "#888" }}> cal/day</span>
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#888" }}>{summary.adaptive ? "Adaptive from intake + trend" : "Calculated estimate"}</div>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 12 }}>
+        <div style={{ ...sectionLabel, marginBottom: 6 }}>Program style</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {[["coached", "Coached"], ["collaborative", "Collaborative"], ["manual", "Manual"]].map(([key, lbl]) => (
+            <button key={key} type="button" aria-pressed={programStyle === key}
+              onClick={() => onPhaseChange({ ...(phase || {}), programStyle: key })}
+              style={{ padding: "8px 13px", borderRadius: 999, fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", border: `1.5px solid ${programStyle === key ? "#0a0a0a" : "#e8e8e8"}`, background: programStyle === key ? "#0a0a0a" : "#fff", color: programStyle === key ? "#fff" : "#0a0a0a" }}>
+              {lbl}
+            </button>
+          ))}
+        </div>
+        <div style={{ fontSize: 11, fontWeight: 600, color: "#888", lineHeight: 1.5, marginTop: 6 }}>
+          {programStyle === "manual" ? "You set every target yourself; check-ins only report progress." : programStyle === "collaborative" ? "Check-ins suggest a weekly carb adjustment; you accept or decline." : "Check-ins recommend target adjustments from your expenditure and goal rate; nothing changes without your tap."}
+        </div>
+      </div>
+
+      {p?.signal && (
+        <div style={{ background: "#fafafa", border: "1px solid #eee", borderRadius: 12, padding: 12, marginTop: 12 }}>
+          <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.5 }}>{p.signal.text}</div>
+          {due && suggestedCarbs !== null && programStyle !== "manual" && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+              <button type="button"
+                onClick={() => { onEditTargets({ ...targets, carbG: suggestedCarbs, calories: Math.max(0, Math.round(targets.calories - carbCut * 4)) }); setDismissed(true); }}
+                style={{ background: "#0a0a0a", color: "#fff", border: "none", borderRadius: 999, padding: "9px 14px", fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit" }}>
+                Accept: carbs {Math.round(targets.carbG)}g → {suggestedCarbs}g
+              </button>
+              <button type="button" onClick={() => setDismissed(true)} style={{ background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 999, padding: "9px 14px", fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit" }}>
+                Keep current targets
+              </button>
+            </div>
+          )}
+          {due && suggestedCarbs === null && (
+            <button type="button" onClick={() => setDismissed(true)} style={{ marginTop: 10, background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 999, padding: "9px 14px", fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit" }}>
+              Done — keep current targets
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 

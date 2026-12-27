@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import { MACRO_COLORS } from "@/lib/constants";
 
 const r = Math.round;
@@ -15,21 +18,34 @@ const remainingText = (diff, unit) =>
 // remaining/over number is labeled with what it refers to -- never a bare
 // "8 over".
 export default function MacroSummary({ totals, targets, planned = false, title = null }) {
+  const [view, setView] = useState("totals"); // totals | remaining
   const cal = Math.max(0, Number(targets.calories) || 0);
   const kcal = Math.max(0, Number(totals.kcal) || 0);
   const left = r(cal) - r(kcal);
   const pct = cal > 0 ? Math.min(100, Math.max(0, (kcal / cal) * 100)) : 0;
   return (
     <section aria-label={title || "Nutrition totals"} style={{ background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 16, padding: 16, boxShadow: "0 1px 3px rgba(0,0,0,0.04)" }}>
-      {title && (
-        <div style={{ fontSize: 10, fontWeight: 800, color: "#999", letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 8 }}>{title}</div>
-      )}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <div style={{ fontSize: 10, fontWeight: 800, color: "#999", letterSpacing: "0.1em", textTransform: "uppercase" }}>{title || "Nutrition"}</div>
+        <div role="group" aria-label="Nutrition banner view" style={{ display: "flex", background: "#f3f3f3", borderRadius: 999, padding: 3 }}>
+          {[["totals", "Totals"], ["remaining", "Remaining"]].map(([key, lbl]) => (
+            <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key)}
+              style={{ border: "none", borderRadius: 999, padding: "5px 11px", fontSize: 11, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", background: view === key ? "#0a0a0a" : "transparent", color: view === key ? "#fff" : "#777" }}>
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
         <div>
-          <div style={{ fontSize: 12, fontWeight: 800, color: "#888" }}>{planned ? "Calories planned" : "Calories eaten"}</div>
+          <div style={{ fontSize: 12, fontWeight: 800, color: "#888" }}>
+            {view === "remaining" ? (left >= 0 ? "Calories remaining" : "Calories over target") : planned ? "Calories planned" : "Calories eaten"}
+          </div>
           <div style={{ fontSize: 34, lineHeight: 1.05, fontWeight: 900, letterSpacing: "-0.02em" }}>
-            {r(kcal).toLocaleString()}
-            <span style={{ fontSize: 15, color: "#888", fontWeight: 800 }}> / {r(cal).toLocaleString()} cal target</span>
+            {(view === "remaining" ? Math.abs(left) : r(kcal)).toLocaleString()}
+            <span style={{ fontSize: 15, color: "#888", fontWeight: 800 }}>
+              {view === "remaining" ? ` cal ${left >= 0 ? "left" : "over"} · target ${r(cal).toLocaleString()}` : ` / ${r(cal).toLocaleString()} cal target`}
+            </span>
           </div>
         </div>
         {cal > 0 && (
@@ -53,13 +69,16 @@ export default function MacroSummary({ totals, targets, planned = false, title =
             <div key={macro} style={{ background: "#fafafa", border: "1px solid #eee", borderRadius: 12, padding: "10px 11px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "baseline" }}>
                 <span style={{ fontSize: 13, fontWeight: 900, color: MACRO_COLORS[macro] }}>{name}</span>
-                <span style={{ fontSize: 13, fontWeight: 900 }}>{r(eaten)}<span style={{ color: "#888", fontWeight: 700 }}> / {r(goal)}g</span></span>
+                <span style={{ fontSize: 13, fontWeight: 900 }}>
+                  {view === "remaining" ? Math.abs(diff) : r(eaten)}
+                  <span style={{ color: "#888", fontWeight: 700 }}>{view === "remaining" ? `g ${diff >= 0 ? "left" : "over"}` : ` / ${r(goal)}g`}</span>
+                </span>
               </div>
               <div aria-hidden="true" style={{ height: 6, background: "#ececec", borderRadius: 999, overflow: "hidden", margin: "8px 0 6px" }}>
                 <div style={{ height: "100%", width: `${width}%`, background: MACRO_COLORS[macro] }} />
               </div>
               <div style={{ fontSize: 11, fontWeight: 800, color: diff >= 0 ? "#666" : "#b42318" }}>
-                {goal > 0 ? remainingText(diff, "g") : "No target set"}
+                {goal > 0 ? (view === "remaining" ? `${r(eaten)}g eaten of ${r(goal)}g target` : remainingText(diff, "g")) : "No target set"}
               </div>
             </div>
           );

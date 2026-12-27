@@ -32,6 +32,7 @@ export default function LogPage({
   foodLookup, allFoods, saving, calcStale, onCalculateDay, onSaveEntry, onDeleteEntry,
   onRemoveEntryItem, onSkipMeal, onRestoreMeal, onMealPatch, onAddMeal, onDeleteMeal,
   onSetPct, onToggleLock, onSortMeals, customFoods, onAddCustomFood, onDeleteCustomFood, focusMealId, onBack, backLabel,
+  savedMeals, onSaveRecipe, onDeleteRecipe,
 }) {
   const entries = dayEntries(day);
   const skipped = day?.planSkipped || {};
@@ -86,6 +87,22 @@ export default function LogPage({
       </div>
 
       <MacroSummary title={isFuture ? "Planned nutrition" : "Day nutrition"} totals={totals} targets={targets} planned={isFuture} />
+      {ready && (
+        <ActionsToolbar
+          meals={meals}
+          sections={sections}
+          allFoods={allFoods}
+          customFoods={customFoods || []}
+          savedMeals={savedMeals || []}
+          onAddCustomFood={onAddCustomFood}
+          onDeleteCustomFood={onDeleteCustomFood}
+          onSaveEntry={onSaveEntry}
+          onMealPatch={onMealPatch}
+          onSaveRecipe={onSaveRecipe}
+          onDeleteRecipe={onDeleteRecipe}
+          isPast={isPast}
+        />
+      )}
 
       {!ready ? (
         dayError ? (
@@ -189,6 +206,139 @@ export default function LogPage({
   );
 }
 
+
+// One actions toolbar for every way to add food: search, barcode, custom,
+// quick add (bare macros), and saved recipes. It adds to the meal you pick
+// here; each meal section below also keeps its own inline add.
+function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, onAddCustomFood, onDeleteCustomFood, onSaveEntry, onMealPatch, onSaveRecipe, onDeleteRecipe, isPast }) {
+  const [mode, setMode] = useState(null); // search | barcode | custom | quick | recipes
+  const [mealId, setMealId] = useState(meals[0]?.id || "");
+  const meal = meals.find((m) => m.id === mealId) || meals[0];
+  const section = sections.find((x) => x.meal.id === meal?.id);
+  if (!meal) return null;
+
+  const addPicked = (picked) => {
+    const grams = Math.round(picked.servingSizeG || 100);
+    const addToPlan = !isPast && (!section?.entry || (section.entry.plan && !section.entry.edited));
+    if (addToPlan) {
+      if ((meal.extras || []).some((e) => e.food === picked.food) || [meal.proteinFood, meal.carbFood, meal.fatFood].includes(picked.food)) {
+        window.alert(`${picked.name} is already in ${meal.name}.`);
+        return;
+      }
+      onMealPatch(meal.id, { extras: [...(meal.extras || []), { food: picked.food, name: picked.name, p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0, ...(picked.micros ? { micros: picked.micros } : {}), ...(picked.servingSizeG ? { serving: picked.servingSizeG } : {}), grams, locked: false, section: "extra" }] });
+    } else {
+      const item = makeItem({ id: picked.food, name: picked.name, p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0, micros: picked.micros }, grams);
+      if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, item] });
+      else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
+    }
+  };
+
+  const addQuick = ({ name, kcal, p, c, f, fi }) => {
+    const item = { id: newId("item"), foodId: "quick-add", name: name || "Quick add", grams: 1, p, c: c || (p || f ? 0 : kcal / 4), f, fi: fi || 0 };
+    if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, item] });
+    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
+    setMode(null);
+  };
+
+  const addRecipe = (recipe) => {
+    const items = recipe.items.map((i) => ({ ...i, id: newId("item") }));
+    if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, ...items] });
+    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items });
+    setMode(null);
+  };
+
+  const saveCurrentAsRecipe = () => {
+    const items = section?.entry?.items || section?.previewItems || [];
+    if (!items.length) { window.alert(`${meal.name} has no foods to save yet.`); return; }
+    const name = window.prompt("Recipe name", meal.name);
+    if (name?.trim()) onSaveRecipe({ id: newId("recipe"), name: name.trim(), items: items.map((i) => ({ ...i, id: newId("item") })) });
+  };
+
+  const modes = [["search", "Search"], ["barcode", "Barcode"], ["custom", "Custom"], ["quick", "Quick add"], ["recipes", "Recipes"]];
+  return (
+    <section style={{ ...card, padding: "10px 12px" }} aria-label="Add food actions">
+      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, fontWeight: 900 }}>Add to</span>
+        <select value={meal.id} aria-label="Meal to add food to" onChange={(e) => setMealId(e.target.value)}
+          style={{ border: "1.5px solid #e8e8e8", borderRadius: 10, padding: "8px 10px", fontSize: 16, fontWeight: 800, background: "#fff", fontFamily: "inherit" }}>
+          {meals.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+        {modes.map(([key, lbl]) => (
+          <button key={key} type="button" aria-pressed={mode === key} onClick={() => setMode(mode === key ? null : key)} style={mode === key ? dark : pill}>{lbl}</button>
+        ))}
+      </div>
+      {mode === "search" && (
+        <div style={{ marginTop: 10 }}>
+          <ExtraFoodSearch localList={allFoods} value={null} onChange={(picked) => { addPicked(picked); }} onClear={() => {}} placeholder={`Search food for ${meal.name}…`} />
+          <div style={{ fontSize: 11, fontWeight: 600, color: "#999", marginTop: 4 }}>Picked foods join {meal.name}; Calculate day sets plan grams.</div>
+        </div>
+      )}
+      {mode === "barcode" && (
+        <div style={{ marginTop: 10 }}>
+          <BarcodeLookup onFood={(f) => { onAddCustomFood(f); addPicked({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null }); setMode(null); }} />
+        </div>
+      )}
+      {mode === "custom" && (
+        <div style={{ marginTop: 10 }}>
+          <CustomFoodForm onAdd={(f) => { onAddCustomFood(f); addPicked({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, servingSizeG: null }); setMode(null); }} />
+          {customFoods.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+              {customFoods.map((f) => (
+                <span key={f.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                  <button style={pill} onClick={() => addPicked({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null })}>{f.name}</button>
+                  <button aria-label={`Delete custom food ${f.name}`} onClick={() => { if (window.confirm(`Delete custom food "${f.name}"?`)) onDeleteCustomFood(f.id); }} style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2, fontFamily: "inherit" }}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {mode === "quick" && <QuickAddForm mealName={meal.name} onAdd={addQuick} />}
+      {mode === "recipes" && (
+        <div style={{ marginTop: 10 }}>
+          {savedMeals.length === 0 ? (
+            <div style={{ fontSize: 12, fontWeight: 600, color: "#888", lineHeight: 1.5 }}>No saved recipes yet. Build a meal, then save it here to reuse it in one tap.</div>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {savedMeals.map((recipe) => (
+                <span key={recipe.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                  <button style={pill} onClick={() => addRecipe(recipe)}>{recipe.name} · {macroLine(sumItems(recipe.items))}</button>
+                  <button aria-label={`Delete recipe ${recipe.name}`} onClick={() => { if (window.confirm(`Delete recipe "${recipe.name}"?`)) onDeleteRecipe(recipe.id); }} style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2, fontFamily: "inherit" }}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          <button style={{ ...pill, marginTop: 10 }} onClick={saveCurrentAsRecipe}>Save {meal.name} as recipe</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function QuickAddForm({ mealName, onAdd }) {
+  const [v, setV] = useState({ name: "", kcal: "", p: "", c: "", f: "", fi: "" });
+  const set = (k) => (e) => setV((prev) => ({ ...prev, [k]: e.target.value }));
+  const num = (k) => Math.max(0, Number(v[k]) || 0);
+  const valid = num("kcal") > 0 || num("p") + num("c") + num("f") > 0;
+  const field = (lbl, k) => (
+    <div style={{ flex: 1, minWidth: 62 }}>
+      <div style={{ fontSize: 9, fontWeight: 700, color: "#888", marginBottom: 3 }}>{lbl}</div>
+      <input type="number" inputMode="decimal" min="0" value={v[k]} onChange={set(k)} aria-label={`Quick add ${lbl}`} style={{ ...gramsInput, width: "100%" }} />
+    </div>
+  );
+  return (
+    <div style={{ marginTop: 10 }}>
+      <input type="text" value={v.name} onChange={set("name")} placeholder={`Quick add to ${mealName} (optional name)`} aria-label="Quick add name"
+        style={{ width: "100%", border: "1.5px solid #e8e8e8", borderRadius: 8, padding: "8px 10px", fontSize: 16, fontWeight: 700, background: "#fff", outline: "none", marginBottom: 8, fontFamily: "inherit" }} />
+      <div style={{ display: "flex", gap: 6, alignItems: "flex-end", flexWrap: "wrap" }}>
+        {field("Calories", "kcal")}{field("Protein g", "p")}{field("Carbs g", "c")}{field("Fat g", "f")}{field("Fiber g", "fi")}
+        <button disabled={!valid} style={{ ...dark, opacity: valid ? 1 : 0.3 }} onClick={() => onAdd({ name: v.name.trim(), kcal: num("kcal"), p: num("p"), c: num("c"), f: num("f"), fi: num("fi") })}>Add</button>
+      </div>
+      <div style={{ fontSize: 11, fontWeight: 600, color: "#999", marginTop: 6 }}>Bare numbers for restaurant or untracked food. Calories are calculated from macros when you enter them.</div>
+    </div>
+  );
+}
+
 function MealMacroChips({ totals }) {
   const chips = [
     ["Protein", totals.p, "#3B82F6"],
@@ -275,7 +425,7 @@ function MealSection({
       if (!food) return;
       const item = makeItem(food, grams);
       if (entry) onSaveEntry({ ...entry, items: [...entry.items, item] });
-      else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: Date.now(), items: [item] });
+      else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
     }
   };
 

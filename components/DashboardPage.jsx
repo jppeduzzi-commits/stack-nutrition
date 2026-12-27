@@ -21,6 +21,7 @@ export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, d
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <MacroSummary title="Today · nutrition targets" totals={dayTotals(days[today])} targets={targets} />
       <WeekTargets days={days} today={today} targets={targets} onOpenDay={onOpenDay} />
+      <FocusEnergyHabits days={days} weights={weights} steps={steps} today={today} targets={targets} maintenance={maintenance} onOpenDay={onOpenDay} />
       {!(targets.calories > 0) && (
         <button onClick={onSetTargets} style={{ ...card, fontSize: 13, fontWeight: 800, cursor: "pointer", color: "#0a0a0a" }}>Set your daily targets in Settings →</button>
       )}
@@ -31,6 +32,80 @@ export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, d
       <div style={{ ...label, marginTop: 8 }}>History</div>
       <HistoryPage days={days} today={today} onOpen={onOpenDay} />
     </div>
+  );
+}
+
+// Food-log focus, energy balance, and consistency habits -- the three
+// questions after "what did I eat": what is left, am I in a deficit, and
+// am I logging consistently enough for the numbers to mean anything?
+function FocusEnergyHabits({ days, weights, steps, today, targets, maintenance, onOpenDay }) {
+  const t = dayTotals(days[today]);
+  const gaps = [
+    ["calories", Math.round((targets.calories || 0) - t.kcal), "cal"],
+    ["protein", Math.round((targets.proteinG || 0) - t.p), "g protein"],
+    ["fiber", Math.round((targets.fiberG || 0) - t.fi), "g fiber"],
+  ].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const last7 = Array.from({ length: 7 }, (_, i) => shiftKey(today, -(6 - i)));
+  const logged = last7.map((d) => ({ date: d, kcal: dayTotals(days[d]).kcal })).filter((d) => d.kcal > 0);
+  const avgIntake = logged.length ? logged.reduce((sum, d) => sum + d.kcal, 0) / logged.length : null;
+  const balance = avgIntake !== null && maintenance > 0 ? Math.round(avgIntake - maintenance) : null;
+  const last14 = Array.from({ length: 14 }, (_, i) => shiftKey(today, -(13 - i)));
+  const habitRows = [
+    ["Food logged", last14.map((d) => dayTotals(days[d]).kcal > 0)],
+    ["Weigh-in", last14.map((d) => Number(weights[d]) > 0)],
+    ["Steps", last14.map((d) => Number(steps?.[d]) > 0)],
+  ];
+  const tile = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 14, padding: 14 };
+  return (
+    <>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+        <section style={tile} aria-label="Food log focus">
+          <div style={label}>Food log focus · today</div>
+          <div style={{ fontSize: 17, fontWeight: 900, marginTop: 8, lineHeight: 1.35 }}>
+            {gaps.length ? `${gaps[0][1].toLocaleString()} ${gaps[0][2]} still to go` : "Targets covered for today"}
+          </div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "#888", lineHeight: 1.5, marginTop: 4 }}>
+            {gaps.length > 1 ? `Also short: ${gaps.slice(1).map((g) => `${g[1]} ${g[2]}`).join(" · ")}.` : "Open the log to adjust a meal or calculate the day."}
+          </div>
+          <button onClick={() => onOpenDay(today)} style={{ ...arrow, marginTop: 10, padding: "9px 14px" }}>Open today&rsquo;s food log →</button>
+        </section>
+        <section style={tile} aria-label="Energy balance">
+          <div style={label}>Energy balance · last 7 days</div>
+          {balance !== null ? (
+            <>
+              <div style={{ fontSize: 26, fontWeight: 900, marginTop: 8 }}>
+                {balance > 0 ? "+" : ""}{balance.toLocaleString()} <span style={{ fontSize: 12, color: "#888" }}>cal/day</span>
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#888", lineHeight: 1.55, marginTop: 4 }}>
+                Average intake {Math.round(avgIntake).toLocaleString()} cal vs est. expenditure {Math.round(maintenance).toLocaleString()} cal
+                {targets.calories > 0 ? ` · target ${Math.round(targets.calories).toLocaleString()} cal` : ""}. {balance < -50 ? "That is a deficit." : balance > 50 ? "That is a surplus." : "That is about maintenance."}
+              </div>
+            </>
+          ) : (
+            <div style={{ fontSize: 12, fontWeight: 600, color: "#888", lineHeight: 1.55, marginTop: 8 }}>
+              Log food for a few days and set targets — your average intake vs estimated expenditure will show here.
+            </div>
+          )}
+        </section>
+      </div>
+      <section style={tile} aria-label="Logging habits">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
+          <div style={label}>Habits · last 14 days</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#999" }}>Consistency makes expenditure accurate</div>
+        </div>
+        {habitRows.map(([name, marks]) => (
+          <div key={name} style={{ display: "flex", alignItems: "center", gap: 10, padding: "5px 0" }}>
+            <div style={{ width: 92, fontSize: 12, fontWeight: 800 }}>{name}</div>
+            <div style={{ display: "flex", gap: 3, flex: 1 }}>
+              {marks.map((on, i) => (
+                <span key={i} title={last14[i]} style={{ flex: 1, height: 14, borderRadius: 4, background: on ? "#0a0a0a" : "#eee" }} />
+              ))}
+            </div>
+            <div style={{ width: 52, textAlign: "right", fontSize: 12, fontWeight: 900 }}>{marks.filter(Boolean).length}/14</div>
+          </div>
+        ))}
+      </section>
+    </>
   );
 }
 

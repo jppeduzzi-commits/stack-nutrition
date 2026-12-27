@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 
 // Barcode lookup via Open Food Facts (free, no key). Camera scan uses the
-// browser BarcodeDetector where supported (Chrome/Android; Safari support
-// is spotty), with manual barcode entry as the always-works fallback.
+// ZXing JS decoder (@zxing/browser) via getUserMedia, which works on
+// Safari/iOS over HTTPS where the native BarcodeDetector is unavailable.
+// Manual barcode entry remains the always-works fallback.
 // Result is handed back as a custom-food-shaped object (macros per gram)
 // so packaged foods -- a specific high-fiber tortilla, a protein bar --
 // enter the plan with real label data instead of a generic guess.
@@ -15,12 +16,14 @@ export default function BarcodeLookup({ onFood }) {
   const [scanning, setScanning] = useState(false);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
-  const rafRef = useRef(null);
+  const controlsRef = useRef(null);
 
   const stopScan = () => {
-    cancelAnimationFrame(rafRef.current);
+    try { controlsRef.current?.stop(); } catch { /* already stopped */ }
+    controlsRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
     setScanning(false);
   };
   useEffect(() => stopScan, []);
@@ -69,37 +72,51 @@ export default function BarcodeLookup({ onFood }) {
 
   const startScan = async () => {
     setError("");
-    if (!("BarcodeDetector" in window) || !navigator.mediaDevices?.getUserMedia) {
-      setError("Camera scanning isn't supported in this browser — type the barcode number instead.");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Camera isn't available in this browser — type the barcode number instead.");
       return;
     }
+    setScanning(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-      streamRef.current = stream;
-      setScanning(true);
-      requestAnimationFrame(async () => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
+      const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] = await Promise.all([
+        import("@zxing/browser"),
+        import("@zxing/library"),
+      ]);
+      const hints = new Map();
+      hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+        BarcodeFormat.EAN_13, BarcodeFormat.EAN_8,
+        BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.CODE_128,
+      ]);
+      hints.set(DecodeHintType.TRY_HARDER, true);
+      const reader = new BrowserMultiFormatReader(hints);
+      // Wait a tick so the <video> element is mounted.
+      await new Promise((r) => requestAnimationFrame(r));
+      if (!videoRef.current) { setScanning(false); return; }
+      const controls = await reader.decodeFromConstraints(
+        { video: { facingMode: { ideal: "environment" } }, audio: false },
+        videoRef.current,
+        (result, err) => {
+          if (result) {
+            const text = result.getText();
+            stopScan();
+            setCode(text);
+            lookup(text);
+          }
+          // NotFoundException etc. fire every frame with no barcode: ignore.
         }
-        const detector = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] });
-        const tick = async () => {
-          if (!streamRef.current) return;
-          try {
-            const codes = await detector.detect(videoRef.current);
-            if (codes?.[0]?.rawValue) {
-              stopScan();
-              lookup(codes[0].rawValue);
-              return;
-            }
-          } catch { /* keep scanning */ }
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        tick();
-      });
+      );
+      controlsRef.current = controls;
+      streamRef.current = videoRef.current?.srcObject || null;
     } catch (e) {
       console.error(e);
-      setError("Camera unavailable or permission denied — type the barcode number instead.");
+      stopScan();
+      if (e?.name === "NotAllowedError" || e?.name === "SecurityError") {
+        setError("Camera permission denied. Allow camera access for this site in your browser settings, or type the barcode number instead.");
+      } else if (e?.name === "NotFoundError" || e?.name === "OverconstrainedError") {
+        setError("No camera found on this device — type the barcode number instead.");
+      } else {
+        setError("Camera unavailable — type the barcode number instead.");
+      }
     }
   };
 

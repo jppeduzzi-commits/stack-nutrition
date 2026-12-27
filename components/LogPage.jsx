@@ -4,16 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import { formatTime, MAX_MEALS, moveMeal, nameForTime, pctSum } from "@/lib/meals";
 import BarcodeLookup from "./BarcodeLookup";
 import { dayEntries, formatKey, makeItem, mealCopyOptions, newId, parseKey, shiftKey, sumItems } from "@/lib/log";
-import AddFoodSheet from "./AddFoodSheet";
+import { looksLikeTypedMeal } from "@/lib/typeMeal";
 import TypeMeal from "./TypeMeal";
 import ExtraFoodSearch from "./ExtraFoodSearch";
 import MacroSummary from "./MacroSummary";
 import { itemUnitLabel } from "@/lib/units";
 
-// One sheet, MacroFactor-style: compact day totals, one Calculate day
-// button, then a timeline of the day (6 AM-11 PM hourly slots) with
-// each meal at its time and its foods inline. A slot's + adds a meal
-// at that time; changing a meal's time re-sorts meals chronologically,
+// One sheet: compact day totals, one Calculate day button, then each
+// meal at its time with foods inline and ONE always-visible search bar
+// at the bottom of the meal (single food or typed meal, same bar).
+// Changing a meal's time re-sorts meals chronologically,
 // while dragging sets a manual order that holds until the next time
 // change. A day is just the meals and foods logged on it -- there is
 // no meal plan/template. Meal slots (name/time/order/share) are daily
@@ -40,7 +40,7 @@ export default function LogPage({
   onSetPct, onToggleLock, customFoods, onAddCustomFood, onDeleteCustomFood, focusMealId, onBack, backLabel,
   savedMeals, onSaveRecipe, onDeleteRecipe,
   prevDay, prevDayReady, prevDayError, onRetryPrevDay, onCopyFromPrevDay, copySignal,
-  carbTiming, onCarbTimingChange, trainingInfo, onReorderMeals, days, addSignal,
+  carbTiming, onCarbTimingChange, trainingInfo, onReorderMeals, days,
 }) {
   const entries = dayEntries(day);
   const isFuture = date > today;
@@ -124,65 +124,14 @@ export default function LogPage({
   // top of the view so the keyboard covers neither the name nor the
   // add-food search right below it.
   const [newMealId, setNewMealId] = useState(null);
-  // Meals start collapsed to a one-line header (name/time/macros) so five
-  // meals fit a phone screen; tap the chevron to expand foods + add/edit.
-  const [expanded, setExpanded] = useState(() => new Set());
-  const toggleExpanded = (id) => setExpanded((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const [expandedSlots, setExpandedSlots] = useState(() => new Set());
   const addAtTime = (time) => {
     const id = onAddMealAtTime(time);
     if (!id) return;
     setNewMealId(id);
-    setExpanded((prev) => new Set(prev).add(id));
+
     setTimeout(() => {
       document.querySelector(`[data-meal-section="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
     }, 60);
-  };
-
-  // ONE way to add food: the inline search inside the meal. A meal's +,
-  // a timeline hour +, and the bottom search bar all expand the meal and
-  // focus that inline search (scan opens its barcode panel). The sheet
-  // remains only as the picks/multi-add surface via commitSheet below.
-  const [sheet, setSheet] = useState(null); // { mealId, mealName, hour, tab }
-  const [focusAdd, setFocusAdd] = useState(null); // { mealId, nonce, barcode }
-  const focusMealSearch = (mealId, barcode = false) => {
-    if (!mealId) return;
-    setExpanded((prev) => new Set(prev).add(mealId));
-    setFocusAdd({ mealId, nonce: Date.now(), barcode });
-    setTimeout(() => {
-      document.querySelector(`[data-meal-section="${mealId}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
-    }, 60);
-  };
-  const seenAddSignal = useRef(addSignal?.nonce);
-  useEffect(() => {
-    if (addSignal && addSignal.nonce !== seenAddSignal.current) {
-      seenAddSignal.current = addSignal.nonce;
-      const hour = new Date().getHours();
-      const near = [...meals].sort((a, b) =>
-        Math.abs(Number(a.time.slice(0, 2)) - hour) - Math.abs(Number(b.time.slice(0, 2)) - hour))[0];
-      if (near) focusMealSearch(near.id, addSignal.tab === "scan");
-    }
-    // meals read at signal time only
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [addSignal]);
-  const openSheetForHour = (hour) => {
-    const atHour = meals.find((m) => Number(m.time.slice(0, 2)) === hour);
-    if (atHour) { focusMealSearch(atHour.id); return; }
-    const id = onAddMealAtTime(`${String(hour).padStart(2, "0")}:00`);
-    if (id) { setNewMealId(id); focusMealSearch(id); }
-  };
-  const commitSheet = (items) => {
-    if (!sheet || !items.length) return;
-    let mealId = sheet.mealId;
-    if (!mealId) {
-      // No meal slot at that hour yet: create it, then log under it.
-      mealId = onAddMealAtTime(`${String(sheet.hour).padStart(2, "0")}:00`);
-      if (!mealId) return;
-    }
-    const existing = entries.find((e) => e.mealId === mealId);
-    if (existing) onSaveEntry({ ...existing, items: [...existing.items, ...items] });
-    else onSaveEntry({ id: newId("entry"), name: sheet.mealName, mealId, loggedAt: 0, items });
-    setExpanded((prev) => new Set(prev).add(mealId));
   };
 
   return (
@@ -208,21 +157,6 @@ export default function LogPage({
 
       <WeekStrip date={date} today={today} onDateChange={onDateChange} />
       <MacroSummary compact title={date === today ? "Today" : formatKey(date, today)} totals={totals} targets={targets} />
-      {ready && (
-        <ActionsToolbar
-          meals={meals}
-          sections={sections}
-          allFoods={allFoods}
-          customFoods={customFoods || []}
-          savedMeals={savedMeals || []}
-          onAddCustomFood={onAddCustomFood}
-          onDeleteCustomFood={onDeleteCustomFood}
-          onSaveEntry={onSaveEntry}
-          onSaveRecipe={onSaveRecipe}
-          onDeleteRecipe={onDeleteRecipe}
-        />
-      )}
-
       {!ready ? (
         dayError ? (
           <div style={{ ...card, textAlign: "center", fontSize: 13, fontWeight: 700, color: "#888" }}>
@@ -283,13 +217,6 @@ export default function LogPage({
             </div>
           )}
 
-          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, fontWeight: 600, color: "#aaa" }}>
-            <span style={{ flex: 1 }}>Tap a meal to expand.</span>
-            <button type="button" onClick={() => setExpanded(new Set(meals.map((m) => m.id)))}
-              style={{ background: "none", border: "none", padding: "4px 2px", fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit" }}>Expand all</button>
-            <button type="button" onClick={() => setExpanded(new Set())}
-              style={{ background: "none", border: "none", padding: "4px 2px", fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit" }}>Collapse all</button>
-          </div>
           <div style={{ display: "flex", flexDirection: "column" }} aria-label="Meals">
             {[...displaySections].sort((a,b)=>String(a.meal.time).localeCompare(String(b.meal.time))).map((s, pos, arr) => {
               const index = sections.findIndex((x) => x.meal.id === s.meal.id);
@@ -307,12 +234,9 @@ export default function LogPage({
                     onAddCustomFood={onAddCustomFood} onDeleteCustomFood={onDeleteCustomFood}
                     onSaveEntry={onSaveEntry} onDeleteEntry={onDeleteEntry} onRemoveEntryItem={onRemoveEntryItem}
                     onMealPatch={onMealPatch} onDeleteMeal={onDeleteMeal} onSetPct={onSetPct} onToggleLock={onToggleLock}
-                    expanded={expanded.has(s.meal.id) || focusMealId === s.meal.id}
-                    onToggleExpanded={() => toggleExpanded(s.meal.id)}
                     autoOpen={focusMealId === s.meal.id} autoRename={newMealId === s.meal.id}
                     onAutoRenameDone={() => setNewMealId(null)}
-                    onAddFood={() => focusMealSearch(s.meal.id)}
-                    focusAdd={focusAdd?.mealId === s.meal.id ? focusAdd : null}
+                    savedMeals={savedMeals || []} onSaveRecipe={onSaveRecipe} onDeleteRecipe={onDeleteRecipe}
                   />
                 </div>
               );
@@ -341,6 +265,7 @@ export default function LogPage({
               onSaveEntry={onSaveEntry}
               onDeleteEntry={onDeleteEntry}
               onRemoveEntryItem={onRemoveEntryItem}
+              savedMeals={savedMeals || []} onSaveRecipe={onSaveRecipe} onDeleteRecipe={onDeleteRecipe}
             />
           ))}
 
@@ -352,25 +277,6 @@ export default function LogPage({
         </>
       )}
 
-      {sheet && (
-        <AddFoodSheet
-          mealName={sheet.mealName}
-          mealId={sheet.mealId}
-          hour={sheet.hour}
-          days={days || {}}
-          meals={meals}
-          allFoods={allFoods}
-          customFoods={customFoods || []}
-          savedMeals={savedMeals || []}
-          targets={targets}
-          dayTotals={totals}
-          initialTab={sheet.tab}
-          onClose={() => setSheet(null)}
-          onCommit={commitSheet}
-          onAddCustomFood={onAddCustomFood}
-          onDeleteRecipe={onDeleteRecipe}
-        />
-      )}
       {copyOpen && (
         <CopySheet
           key={date}
@@ -655,118 +561,6 @@ function CopySheet({ prevLabel, date, today, dateLabel, options, ready, loadErro
 }
 
 
-// One actions toolbar for every way to add food: search, barcode, custom,
-// quick add (bare macros), and saved recipes. It adds to the meal you pick
-// here; each meal section below also keeps its own inline add.
-function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, onAddCustomFood, onDeleteCustomFood, onSaveEntry, onSaveRecipe, onDeleteRecipe }) {
-  const [mode, setMode] = useState(null); // search | barcode | custom | quick | recipes
-  const [mealId, setMealId] = useState(meals[0]?.id || "");
-  const meal = meals.find((m) => m.id === mealId) || meals[0];
-  const section = sections.find((x) => x.meal.id === meal?.id);
-  if (!meal) return null;
-
-  // Adding a food adds it to this day's meal, full stop.
-  const addPicked = (picked) => {
-    const grams = Math.round(picked.servingSizeG || 100);
-    const item = makeItem({ id: picked.food, name: picked.name, p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0, micros: picked.micros }, grams);
-    if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, item] });
-    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
-  };
-
-  const addQuick = ({ name, kcal, p, c, f, fi }) => {
-    const item = { id: newId("item"), foodId: "quick-add", name: name || "Quick add", grams: 1, p, c: c || (p || f ? 0 : kcal / 4), f, fi: fi || 0 };
-    if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, item] });
-    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
-    setMode(null);
-  };
-
-  const addRecipe = (recipe) => {
-    const items = recipe.items.map((i) => ({ ...i, id: newId("item") }));
-    if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, ...items] });
-    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items });
-    setMode(null);
-  };
-
-  const addTyped = (rows) => {
-    const items = rows.map(({ food, grams }) => makeItem({ ...food, estimated: true }, grams));
-    if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, ...items] });
-    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items });
-    setMode(null);
-  };
-
-  const saveCurrentAsRecipe = () => {
-    const items = section?.entry?.items || [];
-    if (!items.length) { window.alert(`${meal.name} has no foods to save yet.`); return; }
-    const name = window.prompt("Recipe name", meal.name);
-    if (name?.trim()) onSaveRecipe({ id: newId("recipe"), name: name.trim(), items: items.map((i) => ({ ...i, id: newId("item") })) });
-  };
-
-  const modes = [["type", "✎ Type a meal"], ["barcode", "Barcode"], ["custom", "Custom"], ["quick", "Quick add"], ["recipes", "Recipes"]];
-  return (
-    <section style={{ ...card, padding: "6px 10px" }} aria-label="Add food actions">
-      <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "nowrap", overflowX: "auto", paddingBottom: 2 }}>
-        <span style={{ fontSize: 12, fontWeight: 900, flexShrink: 0 }}>More ways · add to</span>
-        <select value={meal.id} aria-label="Meal to add food to" onChange={(e) => setMealId(e.target.value)}
-          style={{ border: "1.5px solid #e8e8e8", borderRadius: 10, padding: "8px 10px", fontSize: 16, fontWeight: 800, background: "#fff", fontFamily: "inherit" }}>
-          {meals.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select>
-        {modes.map(([key, lbl]) => (
-          <button key={key} type="button" aria-pressed={mode === key} onClick={() => setMode(mode === key ? null : key)} style={mode === key ? dark : pill}>{lbl}</button>
-        ))}
-      </div>
-      {mode === "search" && (
-        <div style={{ marginTop: 10 }}>
-          <ExtraFoodSearch localList={allFoods} value={null} onChange={(picked) => { addPicked(picked); }} onClear={() => {}} placeholder={`Search food for ${meal.name}…`} />
-          <div style={{ fontSize: 11, fontWeight: 600, color: "#999", marginTop: 4 }}>Picked foods are added to {meal.name} on this day. Calculate day sets their gram amounts.</div>
-        </div>
-      )}
-      {mode === "type" && <TypeMeal mealName={meal.name} allFoods={allFoods} onAdd={addTyped} />}
-      {mode === "barcode" && (
-        <div style={{ marginTop: 10 }}>
-          <BarcodeLookup
-            mealName={meal.name}
-            onUseCustomFood={() => setMode("custom")}
-            onFood={(f) => { onAddCustomFood(f); addPicked({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null }); setMode(null); }}
-          />
-        </div>
-      )}
-      {mode === "custom" && (
-        <div style={{ marginTop: 10 }}>
-          <CustomFoodForm onAdd={(f) => { onAddCustomFood(f); addPicked({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, servingSizeG: null }); setMode(null); }} />
-          {customFoods.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-              {customFoods.map((f) => (
-                <span key={f.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
-                  <button style={pill} onClick={() => addPicked({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null })}>{f.name}</button>
-                  <button aria-label={`Delete custom food ${f.name}`} onClick={() => { if (window.confirm(`Delete custom food "${f.name}"?`)) onDeleteCustomFood(f.id); }} style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2, fontFamily: "inherit" }}>×</button>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-      {mode === "quick" && <QuickAddForm mealName={meal.name} onAdd={addQuick} />}
-      {mode === "recipes" && (
-        <div style={{ marginTop: 10 }}>
-          {savedMeals.length === 0 ? (
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#888", lineHeight: 1.5 }}>No saved recipes yet. Build a meal, then save it here to reuse it in one tap.</div>
-          ) : (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {savedMeals.map((recipe) => (
-                <span key={recipe.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
-                  <button style={pill} onClick={() => addRecipe(recipe)}>{recipe.name} · {macroLine(sumItems(recipe.items))}</button>
-                  <button aria-label={`Delete recipe ${recipe.name}`} onClick={() => { if (window.confirm(`Delete recipe "${recipe.name}"?`)) onDeleteRecipe(recipe.id); }} style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2, fontFamily: "inherit" }}>×</button>
-                </span>
-              ))}
-            </div>
-          )}
-          <button style={{ ...pill, marginTop: 10 }} onClick={saveCurrentAsRecipe}>Save {meal.name} as recipe</button>
-        </div>
-      )}
-    </section>
-  );
-}
-
 function QuickAddForm({ mealName, onAdd }) {
   const [v, setV] = useState({ name: "", kcal: "", p: "", c: "", f: "", fi: "" });
   const set = (k) => (e) => setV((prev) => ({ ...prev, [k]: e.target.value }));
@@ -813,7 +607,7 @@ function MealMacroChips({ totals }) {
 // Tap the meal name to rename it in place. Enter or tapping away saves;
 // Escape cancels. Free text -- "Pre Workout" / "Post Workout" names are
 // what carb timing reads, so renaming to those just works.
-function InlineName({ meal, onMealPatch, autoRename, onAutoRenameDone, onToggleExpanded, expanded }) {
+function InlineName({ meal, onMealPatch, autoRename, onAutoRenameDone }) {
   // A meal just added from the timeline opens straight into renaming.
   const [draft, setDraft] = useState(autoRename ? meal.name : null); // null = not renaming
   const cancelled = useRef(false);
@@ -822,19 +616,14 @@ function InlineName({ meal, onMealPatch, autoRename, onAutoRenameDone, onToggleE
       <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
         <button
           type="button"
-          aria-expanded={!!expanded}
-          aria-label={`${expanded ? "Collapse" : "Expand"} ${meal.name}`}
-          title="Tap to expand"
-          onClick={onToggleExpanded}
+          aria-label={`Rename ${meal.name}`}
+          title="Tap to rename"
+          onClick={() => { cancelled.current = false; setDraft(meal.name); }}
           style={{ background: "none", border: "none", padding: "2px 0", fontSize: 15, fontWeight: 900, color: "#0a0a0a", cursor: "pointer", fontFamily: "inherit", textAlign: "left", minHeight: 28 }}
         >
           {meal.name}
         </button>
-        {expanded && (
-          <button type="button" aria-label={`Rename ${meal.name}`} title="Rename"
-            onClick={() => { cancelled.current = false; setDraft(meal.name); }}
-            style={{ background: "none", border: "none", color: "#bbb", fontSize: 13, cursor: "pointer", padding: "2px 4px", fontFamily: "inherit" }}>✎</button>
-        )}
+        <span aria-hidden="true" style={{ color: "#bbb", fontSize: 13, padding: "2px 4px" }}>✎</span>
       </span>
     );
   }
@@ -913,8 +702,9 @@ function InlineTime({ meal, onMealPatch }) {
 function MealSection({
   section, meals, allFoods, foodLookup, customFoods, onAddCustomFood,
   onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem,
-  onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen, autoRename, onAutoRenameDone, expanded, onToggleExpanded,
-  index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow, onAddFood, focusAdd,
+  onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen, autoRename, onAutoRenameDone,
+  index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow,
+  savedMeals, onSaveRecipe, onDeleteRecipe,
 }) {
   const { meal, entry } = section;
   const [editingOverride, setEditingOverride] = useState(null);
@@ -937,9 +727,12 @@ function MealSection({
       ? { id: picked.food, name: picked.name, p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0, micros: picked.micros || foodLookup[picked.food]?.micros }
       : foodLookup[picked.food];
     if (!food) return;
-    const item = makeItem(food, grams);
-    if (entry) onSaveEntry({ ...entry, items: [...entry.items, item] });
-    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
+    addItems([makeItem(food, grams)]);
+  };
+  const addItems = (newItems) => {
+    if (!newItems.length) return;
+    if (entry) onSaveEntry({ ...entry, items: [...entry.items, ...newItems] });
+    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: newItems });
   };
 
   const railBtn = {
@@ -973,8 +766,7 @@ function MealSection({
           ⠿
         </button>
         <InlineTime meal={meal} onMealPatch={onMealPatch} />
-        {expanded && (
-          <>
+        <>
             <button type="button" aria-label={`Move ${meal.name} up`} disabled={isFirst}
               onClick={() => onMoveByArrow(index, -1)} style={{ ...railBtn, opacity: isFirst ? 0.25 : 1 }}>
               ↑
@@ -983,45 +775,35 @@ function MealSection({
               onClick={() => onMoveByArrow(index, 1)} style={{ ...railBtn, opacity: isLast ? 0.25 : 1 }}>
               ↓
             </button>
-          </>
-        )}
+        </>
       </div>
 
       <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <InlineName meal={meal} onMealPatch={onMealPatch} autoRename={autoRename} onAutoRenameDone={onAutoRenameDone} onToggleExpanded={onToggleExpanded} expanded={expanded} />
+          <InlineName meal={meal} onMealPatch={onMealPatch} autoRename={autoRename} onAutoRenameDone={onAutoRenameDone} />
           <div style={{ fontSize: 11, fontWeight: 600, color: "#888", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {items.length ? macroLine(sumItems(items)) : "Nothing logged yet"}
-            {!expanded && items.length > 0 ? ` · ${items.map((i) => { const u = itemUnitLabel(i, foodLookup); return u ? `${i.name} (${u})` : i.name; }).join(", ")}` : ""}
           </div>
         </div>
-        <button type="button" aria-label={`Add food to ${meal.name}`} title={`Add food to ${meal.name}`} onClick={onAddFood}
-          style={{ width: 34, height: 34, borderRadius: 999, border: "none", background: "#0a0a0a", color: "#fff", fontSize: 19, fontWeight: 800, lineHeight: 1, cursor: "pointer", fontFamily: "inherit", flexShrink: 0, touchAction: "manipulation" }}>+</button>
-        {expanded && <button style={editing ? dark : pill} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit"}</button>}
-        <button type="button" aria-expanded={!!expanded} aria-label={`${expanded ? "Collapse" : "Expand"} ${meal.name}`}
-          onClick={onToggleExpanded}
-          style={{ background: "none", border: "none", fontSize: 16, fontWeight: 900, color: "#888", cursor: "pointer", fontFamily: "inherit", minWidth: 36, minHeight: 40, padding: 0, touchAction: "manipulation" }}>
-          {expanded ? "▾" : "▸"}
-        </button>
+        <button style={editing ? dark : pill} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit"}</button>
       </div>
 
-      {expanded && (<>
       <div style={{ marginTop: items.length ? 4 : 0 }}>
         {items.map((item) => (
           <FoodRow key={item.id} item={item} foodLookup={foodLookup} onGrams={(g) => setItemGrams(item, g)} onRemove={() => removeItem(item)} />
         ))}
       </div>
       <AddFoodInline
-        key={focusAdd?.nonce || "base"}
-        focusSignal={focusAdd}
         mealName={meal.name}
-        hint="Adds to this day."
         allFoods={allFoods}
         customFoods={customFoods}
         onAddCustomFood={onAddCustomFood}
         onDeleteCustomFood={onDeleteCustomFood}
         onPick={addFood}
+        onAddItems={addItems}
+        currentItems={items}
+        savedMeals={savedMeals} onSaveRecipe={onSaveRecipe} onDeleteRecipe={onDeleteRecipe}
       />
 
       {editing && (
@@ -1042,7 +824,6 @@ function MealSection({
           }}
         />
       )}
-      </>)}
       </div>
     </section>
   );
@@ -1051,7 +832,7 @@ function MealSection({
 // Ungrouped / extra entries (a snack logged on its own, a second entry for
 // a meal, a meal whose slot was removed): same rows, same editing,
 // delete removes the meal from this day.
-function ExtraEntrySection({ entry, allFoods, foodLookup, customFoods, onAddCustomFood, onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem }) {
+function ExtraEntrySection({ entry, allFoods, foodLookup, customFoods, onAddCustomFood, onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem, savedMeals, onSaveRecipe, onDeleteRecipe }) {
   const [confirming, setConfirming] = useState(false);
   const addFood = (picked) => {
     const grams = Math.round(picked.servingSizeG || 100);
@@ -1087,12 +868,14 @@ function ExtraEntrySection({ entry, allFoods, foodLookup, customFoods, onAddCust
       </div>
       <AddFoodInline
         mealName={entry.name}
-        hint="Adds to this day."
         allFoods={allFoods}
         customFoods={customFoods}
         onAddCustomFood={onAddCustomFood}
         onDeleteCustomFood={onDeleteCustomFood}
         onPick={addFood}
+        onAddItems={(newItems) => newItems.length && onSaveEntry({ ...entry, items: [...entry.items, ...newItems] })}
+        currentItems={entry.items}
+        savedMeals={savedMeals} onSaveRecipe={onSaveRecipe} onDeleteRecipe={onDeleteRecipe}
       />
     </section>
   );
@@ -1123,88 +906,90 @@ function FoodRow({ item, foodLookup, onGrams, onRemove }) {
   );
 }
 
-// Search + barcode/custom, inside the meal it adds to. Picking a food adds
-// it to this day right away; its grams are edited on its row or set by
-// Calculate day.
-function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood, onDeleteCustomFood, onPick, focusSignal }) {
+// THE way to add food: one always-visible search bar at the bottom of
+// the meal. Type a food and tap the result, or type a whole meal
+// ("2 slices large cheese pizza", "boiled eggs, cantaloupe,
+// strawberries") and confirm the preview -- same bar. Barcode icon
+// lives inside the bar; custom/quick/recipes sit in the results footer.
+function AddFoodInline({ mealName, allFoods, customFoods, onAddCustomFood, onDeleteCustomFood, onPick, onAddItems, currentItems, savedMeals, onSaveRecipe, onDeleteRecipe }) {
   const [round, setRound] = useState(0);
-  const [customOpen, setCustomOpen] = useState(!!focusSignal?.barcode);
+  const [query, setQuery] = useState("");
+  const [panel, setPanel] = useState(null); // barcode | custom | quick | recipes
   const customFormRef = useRef(null);
-  const focusCustomForm = () => {
-    setCustomOpen(true);
-    setTimeout(() => {
-      customFormRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
-      customFormRef.current?.querySelector("input")?.focus({ preventScroll: true });
-    }, 60);
+  const typed = looksLikeTypedMeal(query);
+  const reset = () => { setQuery(""); setPanel(null); setRound((n) => n + 1); };
+  const pick = (picked) => { onPick(picked); reset(); };
+  const addTyped = (rows) => { onAddItems(rows.map(({ food, grams }) => makeItem({ ...food, estimated: true }, grams))); reset(); };
+  const addQuick = ({ name, kcal, p, c, f, fi }) => {
+    onAddItems([{ id: newId("item"), foodId: "quick-add", name: name || "Quick add", grams: 1, p, c: c || (p || f ? 0 : kcal / 4), f, fi: fi || 0 }]);
+    reset();
   };
-  const pick = (picked) => {
-    onPick(picked);
-    setRound((n) => n + 1); // fresh search, refocused for the next food
-  };
+  const footerBtn = (key, label) => (
+    <button key={key} type="button"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => setPanel(panel === key ? null : key)}
+      style={panel === key ? dark : pill}>{label}</button>
+  );
   return (
     <div style={{ marginTop: 5 }}>
       <ExtraFoodSearch
         key={round}
-        autoFocus={round > 0 || !!focusSignal}
+        autoFocus={round > 0}
         localList={allFoods}
         value={null}
         onChange={pick}
         onClear={() => {}}
-        placeholder={`+ Add food to ${mealName}…`}
+        onQueryChange={setQuery}
+        onBarcode={() => setPanel(panel === "barcode" ? null : "barcode")}
+        suppressResults={typed}
+        footer={<>{footerBtn("custom", "Custom food")}{footerBtn("quick", "Quick add")}{footerBtn("recipes", "Recipes")}</>}
+        placeholder={`Search or type a meal for ${mealName}…`}
       />
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 10, fontWeight: 600, color: "#bbb" }}>{hint}</span>
-        <button
-          onClick={() => setCustomOpen((v) => !v)}
-          style={{ background: "none", border: "none", padding: "6px 0", fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}
-        >
-          {customOpen ? "Hide barcode / custom" : "Barcode / custom food"}
-        </button>
-      </div>
-      {customOpen && (
-        <div>
-          <BarcodeLookup
-            mealName={mealName}
-            onUseCustomFood={focusCustomForm}
-            onFood={(f) => {
-              onAddCustomFood(f);
-              pick({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null });
-              setCustomOpen(false);
-            }}
-          />
-          <div ref={customFormRef} style={{ scrollMarginTop: 80 }}>
-          <CustomFoodForm onAdd={(f) => {
-            onAddCustomFood(f);
-            pick({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, servingSizeG: null });
-            setCustomOpen(false);
-          }} />
-          </div>
+      {typed && (
+        <TypeMeal mealName={mealName} allFoods={allFoods} text={query} onAdd={addTyped} />
+      )}
+      {panel === "barcode" && (
+        <BarcodeLookup
+          mealName={mealName}
+          onUseCustomFood={() => { setPanel("custom"); setTimeout(() => customFormRef.current?.querySelector("input")?.focus({ preventScroll: true }), 60); }}
+          onFood={(f) => { onAddCustomFood(f); pick({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null }); }}
+        />
+      )}
+      {panel === "custom" && (
+        <div ref={customFormRef}>
+          <CustomFoodForm onAdd={(f) => { onAddCustomFood(f); pick({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, servingSizeG: null }); }} />
           {customFoods.length > 0 && (
-            <div style={{ marginTop: 10, borderTop: "1px solid #f0f0f0", paddingTop: 8 }}>
-              <div style={{ fontSize: 10, fontWeight: 800, color: "#bbb", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6 }}>
-                Your custom foods
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {customFoods.map((f) => (
-                  <span key={f.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
-                    <button style={pill} onClick={() => pick({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null })}>
-                      {f.name}
-                    </button>
-                    <button
-                      aria-label={`Delete custom food ${f.name}`}
-                      onClick={() => {
-                        if (window.confirm(`Delete custom food "${f.name}"? Log entries keep their numbers.`))
-                          onDeleteCustomFood(f.id);
-                      }}
-                      style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2, fontFamily: "inherit" }}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+              {customFoods.map((f) => (
+                <span key={f.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                  <button style={pill} onClick={() => pick({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null })}>{f.name}</button>
+                  <button aria-label={`Delete custom food ${f.name}`} onClick={() => { if (window.confirm(`Delete custom food "${f.name}"? Log entries keep their numbers.`)) onDeleteCustomFood(f.id); }} style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2, fontFamily: "inherit" }}>×</button>
+                </span>
+              ))}
             </div>
           )}
+        </div>
+      )}
+      {panel === "quick" && <QuickAddForm mealName={mealName} onAdd={addQuick} />}
+      {panel === "recipes" && (
+        <div style={{ marginTop: 10 }}>
+          {(savedMeals || []).length === 0 ? (
+            <div style={{ fontSize: 12, fontWeight: 600, color: "#888", lineHeight: 1.5 }}>No saved recipes yet. Build a meal, then save it here to reuse it in one tap.</div>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {savedMeals.map((recipe) => (
+                <span key={recipe.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                  <button style={pill} onClick={() => { onAddItems(recipe.items.map((it) => ({ ...it, id: newId("item") }))); reset(); }}>{recipe.name} · {macroLine(sumItems(recipe.items))}</button>
+                  <button aria-label={`Delete recipe ${recipe.name}`} onClick={() => { if (window.confirm(`Delete recipe "${recipe.name}"?`)) onDeleteRecipe(recipe.id); }} style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2, fontFamily: "inherit" }}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          <button style={{ ...pill, marginTop: 10 }} onClick={() => {
+            if (!currentItems?.length) { window.alert(`${mealName} has no foods to save yet.`); return; }
+            const name = window.prompt("Recipe name", mealName);
+            if (name?.trim()) onSaveRecipe({ id: newId("recipe"), name: name.trim(), items: currentItems.map((it) => ({ ...it, id: newId("item") })) });
+          }}>Save {mealName} as recipe</button>
         </div>
       )}
     </div>

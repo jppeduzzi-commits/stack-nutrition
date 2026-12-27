@@ -76,3 +76,16 @@ test("unmatched reported, matched kept", () => {
   assert.equal(r.items[0].food.id, "banana");
   assert.equal(r.unmatched.length, 1);
 });
+
+test("cheese pizza is mozzarella slices; typed-meal detection", async () => {
+  const { looksLikeTypedMeal } = await import("../lib/typeMeal.js");
+  const foods = [
+    { id: "cheese_pizza_slice", name: "Cheese pizza (mozzarella), large slice", p: 0.096, c: 0.288, f: 0.08, fi: 0.02, serving: 125, unit: "slice" },
+  ];
+  const r = parseTypedMeal("2 slices large cheese pizza", foods);
+  assert.equal(r.items[0].food.id, "cheese_pizza_slice");
+  assert.equal(r.items[0].grams, 250);
+  assert.equal(looksLikeTypedMeal("2 slices large cheese pizza"), true);
+  assert.equal(looksLikeTypedMeal("boiled eggs, cantaloupe"), true);
+  assert.equal(looksLikeTypedMeal("boiled egg"), false);
+});

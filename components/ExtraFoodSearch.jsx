@@ -27,7 +27,7 @@ const DEBOUNCE_MS = 250;
 // extra. Picking a remote result hands back the *whole* food object
 // (name/p/c/f/servingSizeG) rather than an id, since branded foods aren't
 // in the local foodLookup table the solver otherwise relies on.
-export default function ExtraFoodSearch({ localList, value, onChange, onClear, placeholder, autoFocus = false }) {
+export default function ExtraFoodSearch({ localList, value, onChange, onClear, placeholder, autoFocus = false, onQueryChange, onBarcode, footer, suppressResults = false }) {
   const selectedLocal = localList.find((f) => f.id === value?.food || f.id === value) || null;
   const [query, setQuery] = useState(selectedLocal ? selectedLocal.name : value?.name || "");
   const [open, setOpen] = useState(false);
@@ -144,14 +144,23 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
         onChange={(e) => {
           // Preserve the raw typed text exactly, spaces included.
           setQuery(e.target.value);
+          onQueryChange?.(e.target.value);
           // Typed text no longer matches the picked food -- clear it once,
           // not per keystroke: parent updates mid-typing can drop chars.
           if (value?.food || value?.name) onClear?.();
           setOpen(true);
         }}
-        style={{ ...inputStyle, scrollMarginTop: 80 }}
+        style={{ ...inputStyle, scrollMarginTop: 80, paddingRight: onBarcode ? 52 : 12, boxSizing: "border-box" }}
       />
-      {open && (
+      {onBarcode && (
+        <button type="button" aria-label="Scan barcode" title="Scan barcode"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onBarcode}
+          style={{ position: "absolute", right: 5, top: 5, width: 40, height: 34, borderRadius: 8, border: "none", background: "#0a0a0a", color: "#fff", fontSize: 16, cursor: "pointer", fontFamily: "inherit", touchAction: "manipulation" }}>
+          ▦
+        </button>
+      )}
+      {open && !suppressResults && (
         <div
           style={{
             position: "absolute",
@@ -215,6 +224,11 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
                 </div>
               ))}
             </>
+          )}
+          {footer && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "8px 12px", borderTop: "1px solid #f0f0f0", background: "#fafafa" }}>
+              {footer}
+            </div>
           )}
         </div>
       )}

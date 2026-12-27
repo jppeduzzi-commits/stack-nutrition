@@ -12,9 +12,12 @@ const line = (t) => `${r(t.kcal)} cal · ${r(t.p)}P ${r(t.c)}C ${r(t.f)}F${t.fi 
 // "Type a meal": one line in ("2 McDoubles, large fries, medium
 // milkshake"), preview with estimated macros, edit quantities, confirm.
 // Estimates are labeled estimated -- restaurant portions vary.
-export default function TypeMeal({ mealName, allFoods, onAdd }) {
-  const [text, setText] = useState("");
-  const [edits, setEdits] = useState({}); // index -> grams | "removed"
+export default function TypeMeal({ mealName, allFoods, onAdd, text: textProp }) {
+  const [ownText, setText] = useState("");
+  const text = textProp ?? ownText;
+  const [editState, setEditState] = useState({ text: null, edits: {} });
+  const edits = editState.text === text ? editState.edits : {};
+  const setEdits = (fn) => setEditState((prev) => ({ text, edits: typeof fn === "function" ? fn(prev.text === text ? prev.edits : {}) : fn }));
   const parsed = useMemo(() => parseTypedMeal(text, allFoods), [text, allFoods]);
   const rows = parsed.items
     .map((item, i) => ({ ...item, grams: edits[i] === "removed" ? 0 : edits[i] ?? item.grams, removed: edits[i] === "removed", index: i }))
@@ -32,6 +35,7 @@ export default function TypeMeal({ mealName, allFoods, onAdd }) {
 
   return (
     <div style={{ marginTop: 10 }}>
+      {textProp == null && (<>
       <textarea
         value={text}
         onChange={(e) => { setText(e.target.value); setEdits({}); }}
@@ -43,6 +47,7 @@ export default function TypeMeal({ mealName, allFoods, onAdd }) {
       <div style={{ fontSize: 11, fontWeight: 600, color: "#999", marginTop: 4 }}>
         Separate foods with commas. Quantities and sizes work: &ldquo;Chipotle bowl: white rice, black beans, barbacoa, cheese&rdquo; or &ldquo;boiled eggs, cantaloupe, strawberries&rdquo;.
       </div>
+      </>)}
       {parsed.items.length > 0 && (
         <div style={{ marginTop: 8, borderTop: "1px solid #f0f0f0" }}>
           {rows.map((row) => {

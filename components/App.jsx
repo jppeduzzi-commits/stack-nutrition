@@ -161,7 +161,6 @@ export default function App() {
     try { return window.localStorage.getItem("stack-log-prompt-dismissed") || ""; } catch { return ""; }
   });
   const [copySignal, setCopySignal] = useState(0); // bump to open LogPage's copy sheet
-  const [addSignal, setAddSignal] = useState(null); // { tab, nonce } opens LogPage's add-food sheet
   const saveTimer = useRef(null);
   const pendingPersonSave = useRef(null); // { personId, data } awaiting debounce
   const daysRef = useRef({});
@@ -887,7 +886,6 @@ export default function App() {
               trainingInfo={trainingInfo}
               onReorderMeals={applyMeals}
               days={days}
-              addSignal={addSignal}
             />
           ) : activeTab === "more" ? (
             <MorePage person={person} onSwitch={switchPerson} onDelete={deletePerson} onNavigate={(t) => { setLogReturn(null); setActiveTab(t); }} customFoodCount={customFoods.length} recipeCount={savedMeals.length} />
@@ -921,22 +919,6 @@ export default function App() {
         </div>
       </main>
 
-      {(activeTab === "dashboard" || activeTab === "log") && (
-        <div style={{ flexShrink: 0, padding: "8px 20px 4px", background: "#f5f5f5" }}>
-          <div style={{ maxWidth: 720, margin: "0 auto", display: "flex", gap: 8 }}>
-            <button type="button"
-              onClick={() => { setLogReturn(null); setActiveTab("log"); setAddSignal({ tab: "search", nonce: Date.now() }); }}
-              style={{ flex: 1, display: "flex", alignItems: "center", gap: 10, background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 999, padding: "12px 18px", fontSize: 14, fontWeight: 700, color: "#999", cursor: "pointer", fontFamily: "inherit", textAlign: "left", boxShadow: "0 2px 10px rgba(0,0,0,0.06)", touchAction: "manipulation" }}>
-              <span aria-hidden="true">⌕</span> Search foods to log…
-            </button>
-            <button type="button" aria-label="Scan barcode"
-              onClick={() => { setLogReturn(null); setActiveTab("log"); setAddSignal({ tab: "scan", nonce: Date.now() }); }}
-              style={{ width: 50, borderRadius: 999, border: "1.5px solid #e8e8e8", background: "#0a0a0a", color: "#fff", fontSize: 18, cursor: "pointer", fontFamily: "inherit", boxShadow: "0 2px 10px rgba(0,0,0,0.12)", touchAction: "manipulation" }}>
-              ▦
-            </button>
-          </div>
-        </div>
-      )}
       <TabBar
         active={activeTab}
         onChange={(t) => { setLogReturn(null); if (t === "log") setFocusMealId(null); setActiveTab(t); }}

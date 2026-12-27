@@ -38,10 +38,9 @@ const CARB_TIMING_OPTIONS = [
   { key: "shift", label: "Near workout" },
 ];
 
-// Everything you set up once (and glance at, rarely edit) lives on this one
-// dense page -- daily macro targets, meal count, each meal's % of day, and
-// carb/fat timing -- so there's no horizontal overflow or pinch-zooming to
-// find a control. Food logging itself lives on the other tab.
+// Settings only: daily targets, phase, auto-log, carb timing. Meals are
+// built and logged in one place on the Food Log tab (MacroFactor-style),
+// so there are not two pages doing the same job.
 export default function StrategyPage({
   inputs,
   targets,
@@ -158,34 +157,6 @@ export default function StrategyPage({
             </div>
           </>
         )}
-      </section>
-
-      <section style={card}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-          <div style={sectionLabel}>Meals per day</div>
-          <Stepper value={meals.length} min={1} max={MAX_MEALS} onChange={(n) => (n > meals.length ? onAddMeal() : onRemoveLastMeal())} />
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-          {meals.map((m) => (
-            <MealRow
-              key={m.id}
-              meal={m}
-              taken={meals.filter((x) => x.id !== m.id).map((x) => x.name)}
-              onSelect={() => onSelect(m.id)}
-              onPatch={(patch) => onMealPatch(m.id, patch)}
-              onSetPct={(v) => onSetPct(m.id, v)}
-              onToggleLock={() => onToggleLock(m.id)}
-              onSort={onSortMeals}
-            />
-          ))}
-        </div>
-
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
-          <div style={{ fontSize: 11, fontWeight: 800, color: pctOk ? "#10B981" : "#E4574C" }}>
-            {fmt(pctTotal)}% of day {pctOk ? "✓" : "(unlock a meal to reach 100%)"}
-          </div>
-        </div>
       </section>
 
       <section style={card}>
@@ -376,8 +347,26 @@ function PhaseFields({ phase, onChange }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))", gap: 8 }}>
         {field("Start date", "startDate", "date")}
         {field("Start wt (lb)", "startWeight")}
-        {field("Goal wt (lb)", "goalWeight")}
+        {field(type === "gain" ? "Weight cap (lb)" : "Goal wt (lb)", "goalWeight")}
         {type !== "maintain" && field(type === "gain" ? "Gain (lb/wk)" : "Loss (lb/wk)", "targetRate", "number", "0.1")}
+      </div>
+      {type === "gain" && (
+        <div style={{ fontSize: 11, fontWeight: 600, color: "#888", lineHeight: 1.5, marginTop: 8 }}>
+          Lean gain guardrails: cap the phase at a top weight (e.g. start 195 → cap 210–215 after glycogen refill)
+          and keep the rate slow — about 0.25–0.5 lb/wk. Muscle grows slower than fat, so faster mostly adds fat.
+          {Number(p.targetRate) > 0.5 && <span style={{ color: "#a4302a", fontWeight: 800 }}> {p.targetRate} lb/wk is aggressive for a lean gain.</span>}
+        </div>
+      )}
+      {type === "cut" && Number(p.targetRate) > 2 && (
+        <div style={{ fontSize: 11, fontWeight: 700, color: "#a4302a", marginTop: 8 }}>Over 2 lb/wk is very aggressive — hunger and muscle loss climb fast. High protein helps.</div>
+      )}
+      <button onClick={() => onChange({ ...p, startDate: new Date().toISOString().slice(0, 10) })}
+        style={{ marginTop: 10, border: "1.5px solid #e8e8e8", background: "#fff", borderRadius: 16, padding: "7px 14px", fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>
+        Start new phase today
+      </button>
+      <div style={{ fontSize: 10, fontWeight: 600, color: "#bbb", marginTop: 6, lineHeight: 1.4 }}>
+        Changing phase? Pick Cut / Maintain / Gain above, set the goal/cap and rate, tap Start new phase today,
+        then Calculate targets above with the matching phase selected. Your meals and foods stay the same — gram amounts recalculate automatically to the new targets; if a macro or fiber can no longer be covered, the Food Log day summary will tell you what to add.
       </div>
     </div>
   );

@@ -99,9 +99,11 @@ export default function TargetCalculator({ draft, onChange }) {
             step="0.1"
           />
         )}
-        <Field label="Protein (g/lb LBM)" value={draft.proteinRatio} onChange={set("proteinRatio")} step="0.1" />
-        <Field label="Fat (% cal)" value={draft.fatPct} onChange={set("fatPct")} />
-        <Field label="Fiber (g)" value={draft.fiberG ?? 30} onChange={set("fiberG")} />
+        <Field label="Protein (g/lb LBM)" value={draft.proteinRatio} onChange={set("proteinRatio")} step="0.1"
+          hint={phaseType === "cut" ? "cut: 1.2–1.4 suggested" : "maintain/gain: ~1.0 suggested"} />
+        <Field label="Fat (% cal)" value={draft.fatPct} onChange={set("fatPct")}
+          hint={calc.lbm > 0 ? `floor ≈ ${Math.round(Math.max(0.3 * (Number(draft.bodyWeight) || calc.lbm), t.calories * 0.2 / 9))}g for hormones` : "keep ≥20% for hormones"} />
+        <Field label="Fiber (g)" value={draft.fiberG ?? 30} onChange={set("fiberG")} hint={t.calories > 0 ? `~14g/1000 cal ≈ ${Math.round(t.calories * 0.014)}g` : "~14g per 1000 cal"} />
       </div>
 
       <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
@@ -137,7 +139,7 @@ export default function TargetCalculator({ draft, onChange }) {
       <div style={{ background: "#fafafa", border: "1.5px solid #e8e8e8", borderRadius: 10, padding: "10px 12px", fontSize: 12, fontWeight: 600, color: "#555", lineHeight: 1.6 }}>
         {calc.lbm > 0 ? (
           <>
-            LBM ≈ <b>{fmt(calc.lbm)} lb</b> · BMR ≈ {fmt(calc.bmr)} cal (370 + 21.6 × LBM in kg) · maintenance ≈{" "}
+            LBM ≈ <b>{fmt(calc.lbm)} lb</b> · BMR ≈ {fmt(calc.bmr)} cal (370 + 21.6 × LBM in kg) · estimated TDEE (maintenance) ≈{" "}
             <b>{fmt(calc.maintenance)} cal</b> (× {calc.activity.mult} activity)
             {phaseType !== "maintain" && (
               <>
@@ -152,6 +154,15 @@ export default function TargetCalculator({ draft, onChange }) {
                 Protein + fat alone exceed that calorie goal, so carbs hit zero and the numbers don&rsquo;t add up.
                 Lower the rate, protein, or fat % — or raise calories manually after calculating.
               </div>
+            )}
+            {phaseType === "cut" && Number(draft.proteinRatio) > 0 && Number(draft.proteinRatio) < 1.1 && (
+              <div style={{ color: "#a4302a", fontWeight: 700 }}>Protein looks low for a cut — 1.2–1.4 g/lb LBM protects muscle, especially aggressive cuts.</div>
+            )}
+            {t.fatG > 0 && t.fatG < Math.max(0.3 * (Number(draft.bodyWeight) || 0), t.calories * 0.2 / 9) && (
+              <div style={{ color: "#a4302a", fontWeight: 700 }}>Fat is below the usual floor (~0.3 g/lb body weight or 20% of calories) — hormones need a baseline.</div>
+            )}
+            {phaseType === "gain" && calc.rateLbPerWeek > 0.5 && (
+              <div style={{ color: "#a4302a", fontWeight: 700 }}>Gain rate over 0.5 lb/wk mostly adds fat — lean gains are slow. Consider 0.25–0.5.</div>
             )}
             {!calc.carbsSqueezed && !(Number(draft.proteinRatio) > 0) && <div>Set protein (g/lb LBM) to finish the calculation.</div>}
             {!calc.carbsSqueezed && Number(draft.proteinRatio) > 0 && !(Number(draft.fatPct) > 0) && (

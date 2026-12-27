@@ -12,7 +12,7 @@ import {
 import { loadPerson, rememberPerson } from "@/lib/person";
 import { dateKey, itemsFromMeal, shiftKey } from "@/lib/log";
 import { addMeal, defaultMeals, formatTime, hasFoods, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
-import { calculateTargets, computeMealTargets, solveMeal } from "@/lib/solver";
+import { calculateTargets, computeMealTargets, solveMeal, solveDay } from "@/lib/solver";
 import { FOODS, FOOD_LOOKUP } from "@/lib/foods";
 import DashboardPage from "./DashboardPage";
 import StrategyPage from "./StrategyPage";
@@ -55,6 +55,7 @@ const cleanFood = (f) =>
   f && f.id && f.name
     ? {
         id: String(f.id), name: String(f.name), p: nonNeg(f.p), c: nonNeg(f.c), f: nonNeg(f.f), fi: nonNeg(f.fi),
+        ...(Number(f.serving) > 0 ? { serving: Number(f.serving), unit: f.unit || "serving", unitStep: Number(f.unitStep) || 0.5 } : {}),
         ...(f.micros && typeof f.micros === "object"
           ? { micros: Object.fromEntries(["na", "k", "ca", "fe", "vc", "vd"].map((k) => [k, nonNeg(f.micros[k])])) }
           : {}),
@@ -102,7 +103,8 @@ export default function App() {
   const [date, setDate] = useState(() => dateKey());
   const [selectedMealId, setSelectedMealId] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
-  const [mealFrom, setMealFrom] = useState("strategy"); // tab the meal builder returns to
+  const [mealFrom, setMealFrom] = useState("log"); // tab the meal builder returns to
+  const [lastDeleted, setLastDeleted] = useState(null); // { date, entry, planSkipped } for undo
   const saveTimer = useRef(null);
   const pendingPersonSave = useRef(null); // { personId, data } awaiting debounce
   const autoLogFirstRun = useRef(true);
@@ -332,15 +334,28 @@ export default function App() {
   };
   const deleteEntry = async (id) => {
     const before = days[date]?.entries?.[id];
+    const prevSkipped = days[date]?.planSkipped || {};
     setEntry(date, id, null);
     const ok = await save(fbDeleteEntry(personId, date, id));
     if (!ok) return setEntry(date, id, before);
+    if (before) setLastDeleted({ date, entry: before, planSkipped: prevSkipped });
     // Deleting a plan meal is an exception for that day only.
     if (before?.plan && before.mealId) {
-      const planSkipped = { ...(days[date]?.planSkipped || {}), [before.mealId]: true };
+      const planSkipped = { ...prevSkipped, [before.mealId]: true };
       setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped } }));
       save(fbSaveDayFields(personId, date, { planSkipped }));
     }
+  };
+  const undoDelete = async () => {
+    if (!lastDeleted) return;
+    const { date: d, entry, planSkipped } = lastDeleted;
+    setLastDeleted(null);
+    setDays((prev) => ({
+      ...prev,
+      [d]: { ...(prev[d] || { date: d }), entries: { ...(prev[d]?.entries || {}), [entry.id]: entry }, planSkipped },
+    }));
+    await saveAll([fbSaveEntry(personId, d, d === today ? targets : days[d]?.targets || targets, entry),
+      fbSaveDayFields(personId, d, { planSkipped })]);
   };
 
   const putWeight = (d, lb) =>
@@ -390,6 +405,13 @@ export default function App() {
   };
 
   const mealTargetsList = computeMealTargets(meals, targets, { trainingTime, carbTiming });
+  // Whole day solved together so meals rebalance to hit daily targets
+  // instead of each meal coming up short in isolation.
+  const daySolution = targets.calories > 0 && meals.some(hasFoods)
+    ? solveDay(meals, targets, foodLookup, { trainingTime, carbTiming })
+    : null;
+  const effectiveMealTargets = daySolution?.meals?.map((r, i) =>
+    r && !r.error ? { mealP: r.mealP, mealC: r.mealC, mealF: r.mealF } : mealTargetsList[i]) || mealTargetsList;
 
   // Auto-log: the plan logs itself every day from the phase start (or the
   // day auto-log was switched on). Materialized entries are real log
@@ -398,7 +420,7 @@ export default function App() {
   // remembered in planSkipped, a hand-edited one is flagged edited, and a
   // manually logged meal blocks the plan copy for that meal that day.
   // Untouched plan entries follow plan/target changes (e.g. a carb cut).
-  const planItems = meals.map((m, i) => itemsFromMeal(m, solveMeal(m, null, foodLookup, mealTargetsList[i]), foodLookup));
+  const planItems = meals.map((m, i) => itemsFromMeal(m, daySolution?.meals?.[i] || solveMeal(m, null, foodLookup, mealTargetsList[i]), foodLookup));
   const planKey = JSON.stringify(planItems);
   useEffect(() => {
     if (!personId || !loaded || !autoLog || !(targets.calories > 0)) return;
@@ -513,6 +535,22 @@ export default function App() {
     setMealFrom(activeTab);
     setActiveTab("meal");
   };
+  const calculateDay = () => {
+    if (!daySolution) return;
+    applyMeals(meals.map((m, i) => {
+      const r = daySolution.meals?.[i];
+      if (!r || r.error) return m;
+      return {
+        ...m,
+        extras: (m.extras || []).map((ex, idx) => {
+          const solved = (r.foods || []).find((f) => f.extraIndex === idx);
+          return solved ? { ...ex, grams: Math.round(solved.grams) } : ex;
+        }),
+        solvedGrams: { protein: Math.round(r.proteinFoodGrams), carb: Math.round(r.carbFoodGrams), fat: Math.round(r.fatFoodGrams) },
+        solvedAt: Date.now(),
+      };
+    }));
+  };
   const openDay = (d) => {
     setDate(d);
     setActiveTab("log");
@@ -560,7 +598,7 @@ export default function App() {
               setPhase(p);
               setAutoLog(true);
               setAutoLogSince(p.startDate);
-              setActiveTab("strategy");
+              setActiveTab("log");
             }}
           />
         </div>
@@ -584,7 +622,15 @@ export default function App() {
         </div>
       )}
 
-      <main style={{ flex: 1, overflowY: "auto", padding: "16px 20px 24px" }}>
+      {lastDeleted && (
+        <div style={{ flexShrink: 0, background: "#0a0a0a", color: "#fff", padding: "10px 20px", fontSize: 13, fontWeight: 700, display: "flex", justifyContent: "center", gap: 16, alignItems: "center" }}>
+          <span>Removed {lastDeleted.entry.name}.</span>
+          <button onClick={undoDelete} style={{ background: "none", border: "none", color: "#7ee2b8", fontSize: 13, fontWeight: 900, cursor: "pointer", fontFamily: "inherit" }}>Undo</button>
+          <button onClick={() => setLastDeleted(null)} aria-label="Dismiss" style={{ background: "none", border: "none", color: "#aaa", fontSize: 15, cursor: "pointer" }}>×</button>
+        </div>
+      )}
+
+      <main style={{ flex: 1, overflowY: "auto", padding: "16px 20px 40dvh" }}>
         <div style={{ maxWidth: 720, margin: "0 auto" }}>
           {activeTab === "dashboard" ? (
             <DashboardPage weights={weights} onSaveWeight={saveWeight} onDeleteWeight={deleteWeight} days={days} today={today} targets={targets} maintenance={calculateTargets(inputs).maintenance} onOpenDay={openDay} onSetTargets={() => setActiveTab("strategy")}
@@ -601,7 +647,16 @@ export default function App() {
               onRetryDay={() => { setDayError(false); setDayAttempt((n) => n + 1); }}
               targets={dayTargets}
               meals={meals}
-              mealTargets={mealTargetsList}
+              mealTargets={effectiveMealTargets}
+              daySolution={daySolution}
+              foods={foodsWithCustom}
+              onMealPatch={updateMeal}
+              onAddMeal={() => applyMeals(addMeal(meals))}
+              onRemoveLastMeal={removeLastMeal}
+              onSetPct={(id, v) => applyMeals(setPct(meals, id, v))}
+              onToggleLock={(id) => applyMeals(toggleLock(meals, id))}
+              onSortMeals={() => setMeals(sortMeals)}
+              onCalculateDay={calculateDay}
               foodLookup={foodLookup}
               allFoods={allFoods}
               autoLog={autoLog}
@@ -683,7 +738,7 @@ export default function App() {
         tabs={[
           { key: "dashboard", label: "Dashboard" },
           { key: "log", label: "Food Log" },
-          { key: "strategy", label: "Strategy" },
+          { key: "strategy", label: "Settings" },
           { key: "more", label: "More" },
         ]}
       />

@@ -110,13 +110,13 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
         type="text"
         value={query}
         placeholder={placeholder ?? "Search foods, including branded…"}
-        onFocus={() => setOpen(true)}
+        onFocus={(e) => { setOpen(true); setTimeout(() => e.target.scrollIntoView({ block: "start", behavior: "smooth" }), 250); }}
         onChange={(e) => {
           setQuery(e.target.value);
           onClear?.(); // typed text no longer matches the picked food
           setOpen(true);
         }}
-        style={inputStyle}
+        style={{ ...inputStyle, scrollMarginTop: 80 }}
       />
       {open && (
         <div
@@ -129,7 +129,7 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
             background: "#fff",
             border: "1.5px solid #e8e8e8",
             borderRadius: 10,
-            maxHeight: 280,
+            maxHeight: "min(280px, 42dvh)",
             overflowY: "auto",
             zIndex: 20,
             boxShadow: "0 8px 24px rgba(0,0,0,0.08)",

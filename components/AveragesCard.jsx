@@ -88,7 +88,7 @@ export default function AveragesCard({ days, weights, steps, phase, today, maint
         </>
       ) : (
         <div style={{ marginTop: 10, fontSize: 12, fontWeight: 600, color: "#888", lineHeight: 1.5 }}>
-          Set a phase on Strategy (start/goal weight, target loss rate) to track rate vs target here.
+          Set a phase in Settings (start/goal weight, target loss rate) to track rate vs target here.
         </div>
       )}
     </section>

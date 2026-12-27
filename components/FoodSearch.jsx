@@ -60,12 +60,12 @@ export default function FoodSearch({ list, value, onChange, placeholder }) {
         type="text"
         value={query}
         placeholder={placeholder ?? "Search foods…"}
-        onFocus={() => setOpen(true)}
+        onFocus={(e) => { setOpen(true); setTimeout(() => e.target.scrollIntoView({ block: "start", behavior: "smooth" }), 250); }}
         onChange={(e) => {
           setQuery(e.target.value);
           setOpen(true);
         }}
-        style={inputStyle}
+        style={{ ...inputStyle, scrollMarginTop: 80 }}
       />
       {open && (
         <div
@@ -78,7 +78,7 @@ export default function FoodSearch({ list, value, onChange, placeholder }) {
             background: "#fff",
             border: "1.5px solid #e8e8e8",
             borderRadius: 10,
-            maxHeight: 220,
+            maxHeight: "min(220px, 38dvh)",
             overflowY: "auto",
             zIndex: 20,
             boxShadow: "0 8px 24px rgba(0,0,0,0.08)",

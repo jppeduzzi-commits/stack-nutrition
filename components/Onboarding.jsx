@@ -13,7 +13,7 @@ const input = { width: "100%", border: "1.5px solid #e8e8e8", borderRadius: 8, p
 export default function Onboarding({ today, onDone, onSwitch }) {
   const [draft, setDraft] = useState({
     bodyWeight: 215, bodyFatPct: 17, lbm: 178, lbmMode: "bf", phaseType: "cut",
-    rateLbPerWeek: 1.7, activity: "moderate", proteinRatio: 1.0, fatPct: 25, fiberG: 30,
+    rateLbPerWeek: 1.7, activity: "moderate", proteinRatio: 1.3, fatPct: 25, fiberG: 30,
     goalWeight: 195, targetRate: 1.7, startDate: today,
   });
   const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.value === "" ? "" : e.target.type === "date" ? e.target.value : Number(e.target.value) }));
@@ -65,8 +65,7 @@ export default function Onboarding({ today, onDone, onSwitch }) {
           }
         />
         <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", marginTop: 8, lineHeight: 1.4 }}>
-          Not sure of your body fat? Estimate it — you can adjust everything later on Strategy, or type targets
-          manually there.
+          Not sure of your body fat? Estimate it — you can adjust everything later in Settings, or type targets manually there. Activity level sets your starting TDEE estimate; it adapts from your logs and weigh-ins.
         </div>
       </section>
       <section style={card}>

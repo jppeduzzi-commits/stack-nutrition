@@ -22,7 +22,7 @@ export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, d
       <div style={label}>Today</div>
       <MacroSummary totals={dayTotals(days[today])} targets={targets} />
       {!(targets.calories > 0) && (
-        <button onClick={onSetTargets} style={{ ...card, fontSize: 13, fontWeight: 800, cursor: "pointer", color: "#0a0a0a" }}>Set your daily targets on Strategy →</button>
+        <button onClick={onSetTargets} style={{ ...card, fontSize: 13, fontWeight: 800, cursor: "pointer", color: "#0a0a0a" }}>Set your daily targets in Settings →</button>
       )}
       <AveragesCard days={days} weights={weights} steps={steps} phase={phase} today={today} maintenance={maintenance} targetCalories={targets.calories} />
       <WeightCard weights={weights} today={today} onSave={onSaveWeight} onDelete={onDeleteWeight} />

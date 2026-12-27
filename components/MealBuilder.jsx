@@ -229,7 +229,15 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
           <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
             {(result.foods || []).map((f) => (
               <div key={f.foodId} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                <span style={{ fontSize: 13, fontWeight: 700, color: "#555" }}>{f.name}</span>
+                <span style={{ fontSize: 13, fontWeight: 700, color: "#555" }}>
+                  {f.name}
+                  {f.units && f.grams > 0 && (
+                    <span style={{ color: "#bbb", fontWeight: 600 }}>
+                      {" "}· ≈ {Math.round(f.units * 2) / 2} {f.unit}
+                      {Math.round(f.units * 2) / 2 !== 1 ? "s" : ""}
+                    </span>
+                  )}
+                </span>
                 <span style={{ fontSize: 20, fontWeight: 900, color: MACRO_COLORS[f.role] }}>{Math.round(f.grams)}g</span>
               </div>
             ))}
@@ -247,7 +255,16 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
                 {!result.exact && (
                   <div>
                     vs target: protein {result.diff.p >= 0 ? "+" : ""}{fmt(result.diff.p)}g · carbs {result.diff.c >= 0 ? "+" : ""}{fmt(result.diff.c)}g · fat {result.diff.f >= 0 ? "+" : ""}{fmt(result.diff.f)}g.
-                    Add or swap a food if you want it closer — or save as-is.
+                    {(result.foods || []).some((f) => f.capped)
+                      ? " Portions are kept realistic, so the gap stays — add or swap a food if you want it closer, or save as-is."
+                      : " Add or swap a food if you want it closer — or save as-is."}
+                  </div>
+                )}
+                {result.achieved.micros && (result.achieved.micros.na > 0 || result.achieved.micros.k > 0) && (
+                  <div style={{ color: "#888", fontSize: 11 }}>
+                    Micros (partial data): sodium {Math.round(result.achieved.micros.na)}mg · potassium {Math.round(result.achieved.micros.k)}mg ·
+                    calcium {Math.round(result.achieved.micros.ca)}mg · iron {result.achieved.micros.fe.toFixed(1)}mg ·
+                    vit C {Math.round(result.achieved.micros.vc)}mg · vit D {result.achieved.micros.vd.toFixed(1)}mcg
                   </div>
                 )}
               </div>

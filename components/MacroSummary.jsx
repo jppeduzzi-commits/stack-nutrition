@@ -21,6 +21,15 @@ export default function MacroSummary({ totals, targets }) {
         </div>
         {cal > 0 && <div style={{ fontSize: 13, fontWeight: 800 }}>{left >= 0 ? `${left} left` : `${-left} over`}</div>}
       </div>
+      {totals.micros && (totals.micros.na > 0 || totals.micros.k > 0) && (
+        <div style={{ fontSize: 11, fontWeight: 600, color: "#888", marginBottom: 4, lineHeight: 1.5 }}>
+          Micros (partial data): sodium {Math.round(totals.micros.na)}mg · potassium {Math.round(totals.micros.k)}mg ·
+          calcium {Math.round(totals.micros.ca)}mg ({Math.round((totals.micros.ca / 1000) * 100)}% DV) ·
+          iron {totals.micros.fe.toFixed(1)}mg ({Math.round((totals.micros.fe / 18) * 100)}% DV) ·
+          vit C {Math.round(totals.micros.vc)}mg ({Math.round((totals.micros.vc / 90) * 100)}% DV) ·
+          vit D {totals.micros.vd.toFixed(1)}mcg ({Math.round((totals.micros.vd / 20) * 100)}% DV)
+        </div>
+      )}
       {ROWS.map(([macro, name, k, tk]) => {
         const goal = Math.max(0, Number(targets[tk]) || 0);
         const eaten = Math.max(0, Number(totals[k]) || 0);

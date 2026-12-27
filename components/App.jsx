@@ -53,7 +53,12 @@ const cleanPhase = (p) =>
     : null;
 const cleanFood = (f) =>
   f && f.id && f.name
-    ? { id: String(f.id), name: String(f.name), p: nonNeg(f.p), c: nonNeg(f.c), f: nonNeg(f.f), fi: nonNeg(f.fi) }
+    ? {
+        id: String(f.id), name: String(f.name), p: nonNeg(f.p), c: nonNeg(f.c), f: nonNeg(f.f), fi: nonNeg(f.fi),
+        ...(f.micros && typeof f.micros === "object"
+          ? { micros: Object.fromEntries(["na", "k", "ca", "fe", "vc", "vd"].map((k) => [k, nonNeg(f.micros[k])])) }
+          : {}),
+      }
     : null;
 const cleanDay = (d) =>
   d && typeof d === "object"
@@ -582,7 +587,7 @@ export default function App() {
       <main style={{ flex: 1, overflowY: "auto", padding: "16px 20px 24px" }}>
         <div style={{ maxWidth: 720, margin: "0 auto" }}>
           {activeTab === "dashboard" ? (
-            <DashboardPage weights={weights} onSaveWeight={saveWeight} onDeleteWeight={deleteWeight} days={days} today={today} targets={targets} onOpenDay={openDay} onSetTargets={() => setActiveTab("strategy")}
+            <DashboardPage weights={weights} onSaveWeight={saveWeight} onDeleteWeight={deleteWeight} days={days} today={today} targets={targets} maintenance={calculateTargets(inputs).maintenance} onOpenDay={openDay} onSetTargets={() => setActiveTab("strategy")}
               steps={steps} photos={photos} phase={phase}
               onSaveSteps={saveSteps} onDeleteSteps={deleteSteps} onSavePhoto={savePhoto} onDeletePhoto={deletePhoto} />
           ) : activeTab === "log" ? (

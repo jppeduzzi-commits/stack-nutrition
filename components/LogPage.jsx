@@ -124,7 +124,7 @@ function AddFood({ allFoods, foodLookup, meals, onAdd, customFoods, onAddCustomF
   const g = Number(grams);
   const valid = food && g > 0 && g <= 10000;
   const pick = (v) => {
-    const picked = v.p != null ? { id: v.food, name: v.name, p: v.p, c: v.c, f: v.f, fi: v.fi || 0 } : foodLookup[v.food];
+    const picked = v.p != null ? { id: v.food, name: v.name, p: v.p, c: v.c, f: v.f, fi: v.fi || 0, micros: v.micros || foodLookup[v.food]?.micros } : foodLookup[v.food];
     if (!picked) return;
     setFood(picked);
     if (v.servingSizeG) setGrams(String(Math.round(v.servingSizeG)));

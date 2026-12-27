@@ -84,7 +84,7 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
 
   const pickLocal = (food) => {
     // Carries its own macros too, so it fully replaces a branded pick's values.
-    onChange({ food: food.id, name: food.name, p: food.p, c: food.c, f: food.f, fi: food.fi || 0, servingSizeG: null, servingLabel: null });
+    onChange({ food: food.id, name: food.name, p: food.p, c: food.c, f: food.f, fi: food.fi || 0, micros: food.micros || null, servingSizeG: food.serving || null, servingLabel: food.unit ? `1 ${food.unit} · ${food.serving}g` : null });
     setQuery(food.name);
     setOpen(false);
   };

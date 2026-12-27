@@ -25,7 +25,7 @@ const intake = (x) => (x ? `${r(x.kcal)} cal · ${r(x.p)}P ${r(x.c)}C ${r(x.f)}F
 
 // The numbers that run a cut: average intake, average weight/steps, and
 // actual loss rate vs target. Left value = last 7 days, right = phase.
-export default function AveragesCard({ days, weights, steps, phase, today }) {
+export default function AveragesCard({ days, weights, steps, phase, today, maintenance, targetCalories }) {
   const s = averagesSummary({ days, weights, steps, phase, today });
   const p = s.phase;
   return (
@@ -41,6 +41,23 @@ export default function AveragesCard({ days, weights, steps, phase, today }) {
         b={s.stepsPhase ? r(s.stepsPhase.avg).toLocaleString() : null}
       />
       <Row name="Weight (7-day avg)" a={s.weightAvg !== null ? `${fmtLb(s.weightAvg)} lb` : "—"} />
+      <Row
+        name="Est. TDEE"
+        a={
+          s.adaptive
+            ? `${r(s.adaptive.tdee).toLocaleString()} cal`
+            : maintenance > 0
+              ? `${r(maintenance).toLocaleString()} cal`
+              : "—"
+        }
+        b={
+          s.adaptive
+            ? `adaptive: intake + weight trend${targetCalories > 0 ? ` · target ${r(targetCalories).toLocaleString()}` : ""}`
+            : maintenance > 0
+              ? "calculated estimate — adapts after ~2 wks of logs + weigh-ins"
+              : null
+        }
+      />
       {p ? (
         <>
           <Row

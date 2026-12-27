@@ -84,14 +84,22 @@ function MacroSection({ macro, foods, foodLookup, primaryValue, onPrimaryChange,
                   onChange={(picked) =>
                     onUpdateExtra(i, {
                       ...picked,
-                      grams: ex.grams ? ex.grams : picked.servingSizeG || ex.grams,
+                      // A picked extra with 0g would silently not count.
+                      grams: Number(ex.grams) > 0 ? ex.grams : picked.servingSizeG || 100,
                     })
                   }
+                  onClear={() => {
+                    // Once only -- onClear fires per keystroke, and each
+                    // update is a Firestore write.
+                    if (ex.food) onUpdateExtra(i, { food: "", name: "", p: null, c: null, f: null, fi: null });
+                  }}
                   placeholder="Search foods…"
                 />
               </div>
               <input
                 type="number"
+                min="0"
+                aria-label="Extra food grams"
                 value={ex.grams}
                 onChange={(e) => onUpdateExtra(i, { grams: e.target.value === "" ? "" : Number(e.target.value) })}
                 style={{ ...selectStyle, width: 64 }}
@@ -129,7 +137,14 @@ function MacroSection({ macro, foods, foodLookup, primaryValue, onPrimaryChange,
 }
 
 export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup, onUpdate }) {
-  const allFoods = useMemo(() => ALL_ROLES.concat("extra").flatMap((r) => foods[r] || []), [foods]);
+  // Custom foods appear in every role list; dedupe so search doesn't show
+  // the same food four times (and React keys stay unique).
+  const allFoods = useMemo(() => {
+    const seen = new Set();
+    return ALL_ROLES.concat("extra")
+      .flatMap((r) => foods[r] || [])
+      .filter((f) => (seen.has(f.id) ? false : seen.add(f.id)));
+  }, [foods]);
 
   const result = solveMeal(meal, null, foodLookup, mealTargets);
   // Grams only show after an explicit Calculate tap, and go stale (hidden)
@@ -138,7 +153,8 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
   // A previously saved meal shows its gram amounts immediately on reload
   // (the solve is deterministic); changing foods/targets makes it stale.
   const [calculatedKey, setCalculatedKey] = useState(() => (meal.solvedGrams ? calcKey : null));
-  const [savedKey, setSavedKey] = useState(() => (meal.solvedGrams ? calcKey : null));
+  // "Saved" only if the saved solution was for exactly these foods/targets.
+  const [savedKey, setSavedKey] = useState(() => (meal.solvedKey === calcKey ? calcKey : null));
   const fresh = calculatedKey === calcKey && result && !result.error;
   const stale = calculatedKey && calculatedKey !== calcKey;
 
@@ -175,6 +191,11 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
         </div>
       </div>
 
+      {result?.error === "missing_targets" && (
+        <div style={{ ...card, color: "#bbb", fontSize: 13, fontWeight: 600 }}>
+          Set your daily targets on Strategy first — then this meal can be calculated.
+        </div>
+      )}
       {result?.error === "missing_food" && (
         <div style={{ ...card, color: "#bbb", fontSize: 13, fontWeight: 600 }}>
           Pick at least one food below — any slot. Foods count all their macros, so eggs alone cover protein and fat; leave a slot blank if it&rsquo;s already covered.
@@ -190,11 +211,11 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
         </div>
         <button
           onClick={() => { setCalculatedKey(calcKey); setSavedKey(null); }}
-          disabled={!result || result.error === "missing_food"}
+          disabled={!result || !!result.error}
           style={{
             width: "100%", background: "#0a0a0a", color: "#fff", border: "none", borderRadius: 14,
             padding: "14px 20px", fontSize: 15, fontWeight: 900, cursor: "pointer",
-            opacity: !result || result.error === "missing_food" ? 0.3 : 1, fontFamily: "inherit",
+            opacity: !result || result.error ? 0.3 : 1, fontFamily: "inherit",
           }}
         >
           {stale ? "Recalculate grams" : "Calculate grams"}
@@ -254,7 +275,7 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
               {savedKey === calcKey ? "Saved to plan ✓" : "Save meal to plan"}
             </button>
             <div style={{ fontSize: 10, fontWeight: 600, color: "#bbb", lineHeight: 1.4 }}>
-              Saving keeps these foods in your daily plan — it auto-logs with these gram amounts.
+              Saving keeps these foods in your daily plan — it auto-logs every day, and gram amounts follow your targets if they change.
             </div>
           </div>
         )}

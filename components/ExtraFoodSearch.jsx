@@ -32,6 +32,7 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
   const [open, setOpen] = useState(false);
   const [remoteResults, setRemoteResults] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState(false);
   const containerRef = useRef(null);
   const debounceRef = useRef(null);
   const reqIdRef = useRef(0);
@@ -39,11 +40,15 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
   useEffect(() => {
     if (!open) return;
     const onDocMouseDown = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) setOpen(false);
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setOpen(false);
+        // Unpicked typed text shouldn't linger over the actual selection.
+        setQuery(selectedLocal ? selectedLocal.name : value?.name || "");
+      }
     };
     document.addEventListener("mousedown", onDocMouseDown);
     return () => document.removeEventListener("mousedown", onDocMouseDown);
-  }, [open]);
+  }, [open, selectedLocal, value]);
 
   useEffect(() => {
     clearTimeout(debounceRef.current);
@@ -57,10 +62,14 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
       setSearching(true);
       try {
         const res = await fetch(`/api/food-search?q=${encodeURIComponent(q)}`);
-        const data = await res.json();
-        if (myReqId === reqIdRef.current) setRemoteResults(data.results || []);
+        const data = await res.json().catch(() => ({}));
+        if (myReqId === reqIdRef.current) {
+          setRemoteResults(data.results || []);
+          setSearchError(!res.ok);
+        }
       } catch (e) {
         console.error("food search:", e);
+        if (myReqId === reqIdRef.current) setSearchError(true);
       } finally {
         if (myReqId === reqIdRef.current) setSearching(false);
       }
@@ -128,7 +137,13 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
         >
           {localMatches.length === 0 && remoteMatches.length === 0 && (
             <div style={{ padding: "10px 12px", fontSize: 13, fontWeight: 600, color: "#bbb" }}>
-              {searching ? "Searching…" : q ? "No matches" : "Type to search"}
+              {searching
+                ? "Searching…"
+                : searchError
+                  ? "Branded search unavailable — whole foods above still work"
+                  : q
+                    ? "No matches"
+                    : "Type to search"}
             </div>
           )}
 

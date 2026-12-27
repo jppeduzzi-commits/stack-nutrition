@@ -41,6 +41,7 @@ function Field({ label, value, onChange, step = "1", disabled, hint }) {
       <div style={{ fontSize: 9, fontWeight: 700, color: "#888", marginBottom: 3 }}>{label}</div>
       <input
         type="number"
+        min="0"
         step={step}
         value={value ?? ""}
         disabled={disabled}
@@ -105,7 +106,15 @@ export default function TargetCalculator({ draft, onChange }) {
 
       <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
         <button
-          onClick={() => onChange({ ...draft, lbmMode: lbmMode === "bf" ? "direct" : "bf", lbm: lbmMode === "bf" && calc.lbm > 0 ? Math.round(calc.lbm) : draft.lbm })}
+          onClick={() =>
+            onChange(
+              lbmMode === "bf"
+                ? { ...draft, lbmMode: "direct", lbm: calc.lbm > 0 ? Math.round(calc.lbm) : draft.lbm }
+                : // Carry the edited LBM across as the equivalent body-fat %
+                  // so switching modes doesn't resurrect a stale estimate.
+                  { ...draft, lbmMode: "bf", bodyFatPct: calc.bodyFatPct > 0 ? Math.round(calc.bodyFatPct * 10) / 10 : draft.bodyFatPct }
+            )
+          }
           style={{ background: "none", border: "none", padding: 0, fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit" }}
         >
           {lbmMode === "bf" ? "Know your LBM? Enter it directly" : "Use body fat % instead"}
@@ -138,6 +147,16 @@ export default function TargetCalculator({ draft, onChange }) {
             <div style={{ fontSize: 14, fontWeight: 900, color: "#0a0a0a", marginTop: 4 }}>
               = {fmt(t.calories)} cal · {fmt(t.proteinG)}P {fmt(t.carbG)}C {fmt(t.fatG)}F {fmt(t.fiberG)} fiber
             </div>
+            {calc.carbsSqueezed && (
+              <div style={{ color: "#a4302a", fontWeight: 700 }}>
+                Protein + fat alone exceed that calorie goal, so carbs hit zero and the numbers don&rsquo;t add up.
+                Lower the rate, protein, or fat % — or raise calories manually after calculating.
+              </div>
+            )}
+            {!calc.carbsSqueezed && !(Number(draft.proteinRatio) > 0) && <div>Set protein (g/lb LBM) to finish the calculation.</div>}
+            {!calc.carbsSqueezed && Number(draft.proteinRatio) > 0 && !(Number(draft.fatPct) > 0) && (
+              <div>Set fat (% of calories) to finish the calculation.</div>
+            )}
           </>
         ) : (
           "Enter body weight and a body-fat estimate (or LBM) to calculate your baseline."

@@ -8,7 +8,7 @@ const inputStyle = {
   border: "1.5px solid #e8e8e8",
   borderRadius: 10,
   padding: "10px 12px",
-  fontSize: 14,
+  fontSize: 16, // below 16 iOS zooms the page on focus
   fontWeight: 700,
   color: "#0a0a0a",
   outline: "none",

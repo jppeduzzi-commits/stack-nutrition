@@ -86,7 +86,7 @@ export default function DailyCard({ steps, photos, today, onSaveSteps, onDeleteS
       {steps[today] > 0 && (
         <div style={{ fontSize: 12, fontWeight: 700, color: "#888", marginTop: 8 }}>
           Today: {steps[today].toLocaleString()} steps
-          <button onClick={() => onDeleteSteps(today)} style={{ background: "none", border: "none", color: "#bbb", fontSize: 12, fontWeight: 800, cursor: "pointer" }}>delete</button>
+          <button onClick={() => { if (window.confirm("Delete today's step count?")) onDeleteSteps(today); }} style={{ background: "none", border: "none", color: "#bbb", fontSize: 12, fontWeight: 800, cursor: "pointer" }}>delete</button>
         </div>
       )}
 
@@ -116,7 +116,7 @@ export default function DailyCard({ steps, photos, today, onSaveSteps, onDeleteS
               <img src={photos[latest]} alt={`Progress photo ${latest}`} style={{ width: "100%", borderRadius: 10, display: "block" }} />
               <figcaption style={{ fontSize: 11, fontWeight: 700, color: "#888", marginTop: 4 }}>
                 {formatKey(latest, today)}
-                <button onClick={() => onDeletePhoto(latest)} style={{ background: "none", border: "none", color: "#bbb", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>delete</button>
+                <button onClick={() => { if (window.confirm(`Delete the progress photo from ${formatKey(latest, today)}? This can't be undone.`)) onDeletePhoto(latest); }} style={{ background: "none", border: "none", color: "#bbb", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>delete</button>
               </figcaption>
             </figure>
           </div>

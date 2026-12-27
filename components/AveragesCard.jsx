@@ -1,6 +1,7 @@
 "use client";
 
 import { averagesSummary } from "@/lib/averages";
+import { formatKey } from "@/lib/log";
 import { fmtLb } from "@/lib/weight";
 
 const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 14, padding: 14 };
@@ -31,7 +32,7 @@ export default function AveragesCard({ days, weights, steps, phase, today }) {
     <section style={card}>
       <div style={{ ...label, marginBottom: 4 }}>Averages</div>
       <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", marginBottom: 6 }}>
-        Last 7 days · phase to date ({s.phaseFrom} →)
+        Last 7 days · phase to date (from {formatKey(s.phaseFrom, today)})
       </div>
       <Row name="Intake / day" a={intake(s.last7)} b={s.phaseAvg ? `${intake(s.phaseAvg)} (${s.phaseAvg.days}d)` : null} />
       <Row
@@ -43,14 +44,22 @@ export default function AveragesCard({ days, weights, steps, phase, today }) {
       {p ? (
         <>
           <Row
-            name="Loss rate"
-            a={p.rate !== null ? `${p.rate.toFixed(1)} lb/wk` : "—"}
-            b={p.target > 0 ? `target ${p.target.toFixed(1)}` : null}
+            name={p.type === "gain" ? "Gain rate" : p.type === "maintain" ? "Weight change" : "Loss rate"}
+            a={
+              p.type === "maintain"
+                ? p.changeRate !== null
+                  ? `${p.changeRate >= 0 ? "+" : ""}${p.changeRate.toFixed(1)} lb/wk`
+                  : "—"
+                : p.rate !== null
+                  ? `${p.rate.toFixed(1)} lb/wk`
+                  : "—"
+            }
+            b={p.type !== "maintain" && p.target > 0 ? `target ${p.target.toFixed(1)}` : null}
           />
           {p.toGoal !== null && p.goal > 0 && (
             <Row
               name="To goal"
-              a={p.toGoal > 0 ? `${fmtLb(p.toGoal)} lb to ${fmtLb(p.goal)}` : "Goal reached"}
+              a={p.toGoal > 0.05 ? `${fmtLb(p.toGoal)} lb to ${fmtLb(p.goal)}` : "Goal reached"}
               b={p.weeksLeft ? `~${Math.ceil(p.weeksLeft)} wks at this rate` : null}
             />
           )}

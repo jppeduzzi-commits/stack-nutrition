@@ -19,7 +19,9 @@ export default function Onboarding({ today, onDone, onSwitch }) {
   const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.value === "" ? "" : e.target.type === "date" ? e.target.value : Number(e.target.value) }));
   const calc = calculateTargets(draft);
   const targets = calc.targets;
-  const valid = targets.calories > 0 && targets.proteinG > 0 && draft.startDate;
+  const valid =
+    calc.valid && draft.startDate && Number(draft.goalWeight) > 0 &&
+    (draft.phaseType === "maintain" || Number(draft.targetRate) > 0);
 
   const done = () =>
     onDone({
@@ -33,27 +35,35 @@ export default function Onboarding({ today, onDone, onSwitch }) {
       targets,
       phase: {
         startDate: draft.startDate, startWeight: Number(draft.bodyWeight),
-        goalWeight: Number(draft.goalWeight), targetRate: Number(draft.targetRate),
+        goalWeight: Number(draft.goalWeight), targetRate: Number(draft.targetRate) || 0,
+        type: draft.phaseType,
       },
     });
 
   const field = (name, key, step = "1", type = "number") => (
     <div>
       <div style={{ fontSize: 9, fontWeight: 700, color: "#888", marginBottom: 3 }}>{name}</div>
-      <input type={type} step={step} value={draft[key]} onChange={set(key)} onFocus={(e) => e.target.select?.()} style={input} />
+      <input type={type} min={type === "number" ? "0" : undefined} step={step} value={draft[key]} onChange={set(key)} onFocus={(e) => e.target.select?.()} style={input} />
     </div>
   );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <section style={card}>
-        <div style={{ fontSize: 20, fontWeight: 900, marginBottom: 6 }}>Set up your cut</div>
+        <div style={{ fontSize: 20, fontWeight: 900, marginBottom: 6 }}>
+          Set up your {draft.phaseType === "gain" ? "gain" : draft.phaseType === "maintain" ? "maintenance" : "cut"}
+        </div>
         <div style={{ fontSize: 13, fontWeight: 600, color: "#888", lineHeight: 1.5, marginBottom: 14 }}>
           Daily targets first — then build your meals once and the plan auto-logs itself every day.
           Protein and fat stay fixed; carbs are the dial you adjust as the loss rate changes.
         </div>
         <div style={{ ...label, marginBottom: 8 }}>Daily targets</div>
-        <TargetCalculator draft={draft} onChange={setDraft} />
+        <TargetCalculator
+          draft={draft}
+          onChange={(next) =>
+            setDraft(next.rateLbPerWeek !== draft.rateLbPerWeek ? { ...next, targetRate: next.rateLbPerWeek } : next)
+          }
+        />
         <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", marginTop: 8, lineHeight: 1.4 }}>
           Not sure of your body fat? Estimate it — you can adjust everything later on Strategy, or type targets
           manually there.
@@ -64,7 +74,8 @@ export default function Onboarding({ today, onDone, onSwitch }) {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))", gap: 8 }}>
           {field("Start date", "startDate", undefined, "date")}
           {field("Goal wt (lb)", "goalWeight")}
-          {field("Loss (lb/wk)", "targetRate", "0.1")}
+          {draft.phaseType !== "maintain" &&
+            field(draft.phaseType === "gain" ? "Gain (lb/wk)" : "Loss (lb/wk)", "targetRate", "0.1")}
         </div>
       </section>
       <button

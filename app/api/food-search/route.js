@@ -30,7 +30,15 @@ function getDb() {
 // raw text into a sequence of quoted-prefix terms so arbitrary typed input
 // (including punctuation) can't throw a syntax error or inject operators.
 function toFtsQuery(raw) {
-  const terms = raw.trim().split(/\s+/).filter(Boolean).slice(0, 8);
+  // Keep only word characters per term: pure-punctuation terms make FTS5
+  // throw, and very long queries are never legitimate food searches.
+  const terms = raw
+    .slice(0, 100)
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/[^\p{L}\p{N}]/gu, ""))
+    .filter(Boolean)
+    .slice(0, 8);
   if (terms.length === 0) return null;
   return terms.map((t) => `"${t.replace(/"/g, '""')}"*`).join(" ");
 }

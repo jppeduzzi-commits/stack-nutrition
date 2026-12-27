@@ -19,7 +19,7 @@ export function macroLine(t) {
   return `${r(t.kcal)} cal · ${r(t.p)}P ${r(t.c)}C ${r(t.f)}F${t.fi > 0.5 ? ` ${r(t.fi)} fiber` : ""}`;
 }
 
-export default function LogPage({ date, today, onDateChange, day, ready, targets, meals, mealTargets, foodLookup, allFoods, saving, onSaveEntry, onDeleteEntry, onEditMeal, autoLog, savedMeals, yesterday, onSaveTemplate, onDeleteTemplate, onAddCustomFood }) {
+export default function LogPage({ date, today, onDateChange, day, ready, dayError, onRetryDay, targets, meals, mealTargets, foodLookup, allFoods, saving, onSaveEntry, onDeleteEntry, onEditMeal, autoLog, savedMeals, yesterday, onSaveTemplate, onDeleteTemplate, customFoods, onAddCustomFood, onDeleteCustomFood }) {
   const entries = dayEntries(day);
   const totals = dayTotals(day);
 
@@ -41,7 +41,14 @@ export default function LogPage({ date, today, onDateChange, day, ready, targets
       )}
 
       {!ready ? (
-        <div style={{ textAlign: "center", color: "#bbb", padding: 30, fontSize: 13 }}>Loading…</div>
+        dayError ? (
+          <div style={{ ...card, textAlign: "center", fontSize: 13, fontWeight: 700, color: "#888" }}>
+            <div style={{ marginBottom: 10 }}>Couldn&rsquo;t load this day. Nothing has been changed.</div>
+            <button style={dark} onClick={onRetryDay}>Try again</button>
+          </div>
+        ) : (
+          <div style={{ textAlign: "center", color: "#bbb", padding: 30, fontSize: 13 }}>Loading…</div>
+        )
       ) : (
         <>
           {autoLog && (
@@ -55,7 +62,7 @@ export default function LogPage({ date, today, onDateChange, day, ready, targets
             savedMeals={savedMeals || []}
             yesterday={yesterday}
             entries={entries}
-            onLog={(t) => onSaveEntry({ id: newId("entry"), name: t.name, mealId: t.mealId || null, loggedAt: Date.now(), items: t.items.map((i) => ({ ...i, id: newId("item") })) })}
+            onLog={(t, idx = 0) => onSaveEntry({ id: newId("entry"), name: t.name, mealId: t.mealId || null, loggedAt: Date.now() + idx, items: t.items.map((i) => ({ ...i, id: newId("item") })) })}
             onDeleteTemplate={onDeleteTemplate}
           />
 
@@ -88,7 +95,9 @@ export default function LogPage({ date, today, onDateChange, day, ready, targets
             allFoods={allFoods}
             foodLookup={foodLookup}
             meals={meals}
+            customFoods={customFoods || []}
             onAddCustomFood={onAddCustomFood}
+            onDeleteCustomFood={onDeleteCustomFood}
             onAdd={(item, meal) => onSaveEntry({ id: newId("entry"), name: meal ? meal.name : item.name, mealId: meal?.id || null, loggedAt: Date.now(), items: [item] })}
           />
 
@@ -106,16 +115,18 @@ export default function LogPage({ date, today, onDateChange, day, ready, targets
   );
 }
 
-function AddFood({ allFoods, foodLookup, meals, onAdd, onAddCustomFood }) {
+function AddFood({ allFoods, foodLookup, meals, onAdd, customFoods, onAddCustomFood, onDeleteCustomFood }) {
   const [food, setFood] = useState(null);
   const [grams, setGrams] = useState("");
   const [mealId, setMealId] = useState("");
   const [round, setRound] = useState(0); // remounts the search box after each add
   const [customOpen, setCustomOpen] = useState(false);
   const g = Number(grams);
-  const valid = food && g > 0;
+  const valid = food && g > 0 && g <= 10000;
   const pick = (v) => {
-    setFood(v.p != null ? { id: v.food, name: v.name, p: v.p, c: v.c, f: v.f, fi: v.fi || 0 } : foodLookup[v.food]);
+    const picked = v.p != null ? { id: v.food, name: v.name, p: v.p, c: v.c, f: v.f, fi: v.fi || 0 } : foodLookup[v.food];
+    if (!picked) return;
+    setFood(picked);
     if (v.servingSizeG) setGrams(String(Math.round(v.servingSizeG)));
   };
   const add = () => {
@@ -146,6 +157,30 @@ function AddFood({ allFoods, foodLookup, meals, onAdd, onAddCustomFood }) {
         {customOpen ? "Hide custom food" : "+ Create custom food"}
       </button>
       {customOpen && <CustomFoodForm onAdd={(f) => { onAddCustomFood(f); setFood(f); setCustomOpen(false); setRound((n) => n + 1); }} />}
+      {customFoods.length > 0 && (
+        <div style={{ marginTop: 10, borderTop: "1px solid #f0f0f0", paddingTop: 8 }}>
+          <div style={{ fontSize: 10, fontWeight: 800, color: "#bbb", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6 }}>
+            Your custom foods
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {customFoods.map((f) => (
+              <span key={f.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                <span style={{ ...pill, cursor: "default" }}>{f.name}</span>
+                <button
+                  aria-label={`Delete custom food ${f.name}`}
+                  onClick={() => {
+                    if (window.confirm(`Delete custom food "${f.name}"? Meals using it will lose that food; past log entries keep their numbers.`))
+                      onDeleteCustomFood(f.id);
+                  }}
+                  style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2 }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -154,7 +189,11 @@ function AddFood({ allFoods, foodLookup, meals, onAdd, onAddCustomFood }) {
 function CustomFoodForm({ onAdd }) {
   const [v, setV] = useState({ name: "", p: "", c: "", f: "", fi: "" });
   const set = (k) => (e) => setV((prev) => ({ ...prev, [k]: e.target.value }));
-  const valid = v.name.trim() && [v.p, v.c, v.f].every((x) => x !== "" && Number(x) >= 0);
+  // Per 100g off the label: each macro 0-100, fiber included.
+  const valid =
+    v.name.trim() &&
+    [v.p, v.c, v.f].every((x) => x !== "" && Number(x) >= 0 && Number(x) <= 100) &&
+    (v.fi === "" || (Number(v.fi) >= 0 && Number(v.fi) <= 100));
   const field = (name, key) => (
     <div style={{ flex: 1, minWidth: 56 }}>
       <div style={{ fontSize: 9, fontWeight: 700, color: "#888", marginBottom: 3 }}>{name}/100g</div>
@@ -240,7 +279,10 @@ function Templates({ savedMeals, yesterday, entries, onLog, onDeleteTemplate }) 
         {yEntries.length > 0 && (
           <button
             style={dark}
-            onClick={() => yEntries.forEach((e) => onLog({ name: e.name, mealId: e.mealId, items: e.items }))}
+            onClick={() => {
+              if (entries.length > 0 && !window.confirm("Copy yesterday on top of what's already logged today?")) return;
+              yEntries.forEach((e, i) => onLog({ name: e.name, mealId: e.mealId, items: e.items }, i));
+            }}
           >
             Copy yesterday ({yEntries.length})
           </button>
@@ -248,7 +290,7 @@ function Templates({ savedMeals, yesterday, entries, onLog, onDeleteTemplate }) 
         {savedMeals.map((t) => (
           <span key={t.id} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
             <button style={pill} onClick={() => onLog(t)}>{t.name}</button>
-            <button aria-label={`Delete template ${t.name}`} onClick={() => onDeleteTemplate(t.id)} style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2 }}>×</button>
+            <button aria-label={`Delete template ${t.name}`} onClick={() => { if (window.confirm(`Delete template "${t.name}"?`)) onDeleteTemplate(t.id); }} style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2 }}>×</button>
           </span>
         ))}
       </div>

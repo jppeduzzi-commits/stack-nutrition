@@ -7,7 +7,7 @@ import {
   fbPersonExists, fbOpenPerson, fbLoadPerson, fbSavePerson, fbLoadMeals, fbSaveMeal, fbDeleteMeal,
   fbLoadRecentDays, fbLoadDay, fbSaveEntry, fbDeleteEntry, fbDeletePerson, fbSaveDayFields,
   fbLoadWeights, fbSaveWeight, fbDeleteWeight,
-  fbLoadSteps, fbSaveSteps, fbDeleteSteps, fbLoadPhotos, fbSavePhoto, fbDeletePhoto,
+  fbLoadSteps, fbSaveSteps, fbDeleteSteps, fbLoadPhotos, fbSavePhoto, fbDeletePhoto, withTimeout,
 } from "@/lib/db";
 import { loadPerson, rememberPerson } from "@/lib/person";
 import { dateKey, itemsFromMeal, shiftKey } from "@/lib/log";
@@ -28,6 +28,44 @@ const DEFAULT_INPUTS = { calories: 0, bodyWeight: 0, lbm: 0, bodyFatPct: "", lbm
 const DEFAULT_TARGETS = { calories: 0, proteinG: 0, fatG: 0, carbG: 0, fiberG: 30 };
 
 const DEFAULT_TRAINING_TIME = "18:00";
+
+// Older accounts may be missing newer fields or carry odd types; coerce
+// everything numeric on load so one bad value can't NaN the whole app.
+const nonNeg = (v, fallback = 0) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fallback);
+const cleanTargets = (t) => ({
+  calories: nonNeg(t?.calories), proteinG: nonNeg(t?.proteinG), fatG: nonNeg(t?.fatG),
+  carbG: nonNeg(t?.carbG), fiberG: nonNeg(t?.fiberG, 30),
+});
+const cleanInputs = (i) => ({
+  ...DEFAULT_INPUTS, ...(i || {}),
+  calories: nonNeg(i?.calories), bodyWeight: nonNeg(i?.bodyWeight), lbm: nonNeg(i?.lbm),
+  bodyFatPct: i?.bodyFatPct === "" || i?.bodyFatPct == null ? (i?.bodyFatPct ?? "") : nonNeg(i.bodyFatPct),
+  rateLbPerWeek: nonNeg(i?.rateLbPerWeek, 1), proteinRatio: nonNeg(i?.proteinRatio),
+  fatPct: nonNeg(i?.fatPct), fiberG: nonNeg(i?.fiberG, 30),
+});
+const cleanPhase = (p) =>
+  p && typeof p === "object"
+    ? {
+        startDate: /^\d{4}-\d{2}-\d{2}$/.test(p.startDate || "") ? p.startDate : "",
+        startWeight: nonNeg(p.startWeight), goalWeight: nonNeg(p.goalWeight),
+        targetRate: nonNeg(p.targetRate), type: ["gain", "maintain"].includes(p.type) ? p.type : "cut",
+      }
+    : null;
+const cleanFood = (f) =>
+  f && f.id && f.name
+    ? { id: String(f.id), name: String(f.name), p: nonNeg(f.p), c: nonNeg(f.c), f: nonNeg(f.f), fi: nonNeg(f.fi) }
+    : null;
+const cleanDay = (d) =>
+  d && typeof d === "object"
+    ? {
+        ...d,
+        entries: Object.fromEntries(
+          Object.entries(d.entries || {}).filter(([, e]) => e && typeof e === "object" && Array.isArray(e.items))
+        ),
+        planSkipped: d.planSkipped && typeof d.planSkipped === "object" ? d.planSkipped : {},
+        targets: d.targets ? cleanTargets(d.targets) : undefined,
+      }
+    : d;
 const DEFAULT_CARB_TIMING = "even";
 
 export default function App() {
@@ -37,7 +75,9 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [saveError, setSaveError] = useState(false);
+  const [saveError, setSaveError] = useState(""); // message, "" = none
+  const [dayError, setDayError] = useState(false);
+  const [dayAttempt, setDayAttempt] = useState(0);
   const [saving, setSaving] = useState(0);
   const [inputs, setInputs] = useState(DEFAULT_INPUTS);
   const [targets, setTargets] = useState(DEFAULT_TARGETS);
@@ -59,6 +99,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("dashboard");
   const [mealFrom, setMealFrom] = useState("strategy"); // tab the meal builder returns to
   const saveTimer = useRef(null);
+  const pendingPersonSave = useRef(null); // { personId, data } awaiting debounce
+  const autoLogFirstRun = useRef(true);
+  const daysRef = useRef({});
+  daysRef.current = days; // auto-log's debounce must see the latest log
   const personId = person?.id;
 
   // Anonymous sign-in satisfies the Firestore rules; the name is the identity.
@@ -89,31 +133,40 @@ export default function App() {
         // been updated to allow them yet, that must not block loading the
         // whole log. Core data still throws; optional data defaults empty.
         const optional = (p) => p.catch((e) => { console.error(e); return {}; });
-        const [doc, savedMeals, recent, savedWeights, savedSteps, savedPhotos] = await Promise.all([
-          fbLoadPerson(personId), fbLoadMeals(personId), fbLoadRecentDays(personId), fbLoadWeights(personId),
-          optional(fbLoadSteps(personId)), optional(fbLoadPhotos(personId)),
-        ]);
+        const [doc, savedMeals, recent, savedWeights, savedSteps, savedPhotos] = await withTimeout(
+          Promise.all([
+            fbLoadPerson(personId), fbLoadMeals(personId), fbLoadRecentDays(personId), fbLoadWeights(personId),
+            optional(fbLoadSteps(personId)), optional(fbLoadPhotos(personId)),
+          ])
+        );
         if (stale) return;
-        if (doc?.inputs) setInputs({ ...DEFAULT_INPUTS, ...doc.inputs });
-        if (doc?.targets) setTargets({ ...DEFAULT_TARGETS, ...doc.targets });
-        if (doc?.trainingTime) setTrainingTime(doc.trainingTime);
-        if (doc?.carbTiming) setCarbTiming(doc.carbTiming);
-        if (doc?.phase) setPhase(doc.phase);
-        if (doc?.autoLog != null) setAutoLog(doc.autoLog);
-        setAutoLogSince(doc?.autoLogSince || doc?.phase?.startDate || dateKey());
-        if (Array.isArray(doc?.customFoods)) setCustomFoods(doc.customFoods);
-        if (Array.isArray(doc?.savedMeals)) setSavedMeals(doc.savedMeals);
+        if (doc?.inputs) setInputs(cleanInputs(doc.inputs));
+        if (doc?.targets) setTargets(cleanTargets(doc.targets));
+        if (/^\d{2}:\d{2}$/.test(doc?.trainingTime || "")) setTrainingTime(doc.trainingTime);
+        if (doc?.carbTiming === "shift" || doc?.carbTiming === "even") setCarbTiming(doc.carbTiming);
+        if (doc?.phase) setPhase(cleanPhase(doc.phase));
+        if (doc?.autoLog != null) setAutoLog(!!doc.autoLog);
+        setAutoLogSince(
+          /^\d{4}-\d{2}-\d{2}$/.test(doc?.autoLogSince || "")
+            ? doc.autoLogSince
+            : /^\d{4}-\d{2}-\d{2}$/.test(doc?.phase?.startDate || "")
+              ? doc.phase.startDate
+              : dateKey()
+        );
+        if (Array.isArray(doc?.customFoods)) setCustomFoods(doc.customFoods.map(cleanFood).filter(Boolean));
+        if (Array.isArray(doc?.savedMeals))
+          setSavedMeals(doc.savedMeals.filter((t) => t && t.id && t.name && Array.isArray(t.items)));
         setWeights(savedWeights);
         setSteps(savedSteps);
         setPhotos(savedPhotos);
-        setDays(Object.fromEntries(recent.map((d) => [d.date, d])));
+        setDays(Object.fromEntries(recent.map((d) => [d.date, cleanDay(d)])));
         if (savedMeals.length) {
           setMeals(upgradeMeals(savedMeals));
         } else {
           // Nothing saved yet -- seed a starting point rather than "0 meals".
           const defaults = defaultMeals();
           setMeals(defaults);
-          await Promise.all(defaults.map((m) => fbSaveMeal(personId, m)));
+          await withTimeout(Promise.all(defaults.map((m) => fbSaveMeal(personId, m))));
         }
         if (!stale) setLoaded(true);
       } catch (e) {
@@ -126,34 +179,78 @@ export default function App() {
     };
   }, [personId, attempt]);
 
+  // Bounded loading: if auth or the initial load hangs, offer a retry
+  // instead of an endless spinner. (Name entry is exempt -- thinking time.)
+  useEffect(() => {
+    if (loaded || needsName || loadError) return;
+    const t = setTimeout(() => setLoadError(true), 25000);
+    return () => clearTimeout(t);
+  }, [loaded, needsName, loadError, attempt, personId]);
+
+  const saveErrorMessage = (e) =>
+    e?.code === "permission-denied"
+      ? "Your last change didn't save — Firestore rules need updating before steps/photos can save. Everything else still works."
+      : "Your last change didn't save. Check your connection and try it again.";
+
   // Runs a save; on failure tells the user and reports false.
   const save = async (promise) => {
     setSaving((n) => n + 1);
     try {
       await promise;
-      setSaveError(false);
+      setSaveError("");
       return true;
     } catch (e) {
       console.error(e);
-      setSaveError(true);
+      setSaveError(saveErrorMessage(e));
       return false;
     } finally {
       setSaving((n) => n - 1);
     }
   };
 
-  // Debounced save of daily targets/inputs -- avoid a Firestore write per keystroke.
+  // Like save(), for a batch: one failure doesn't hide the others.
+  const saveAll = (writes) =>
+    save(
+      Promise.allSettled(writes).then((results) => {
+        const failed = results.find((r) => r.status === "rejected");
+        if (failed) throw failed.reason;
+      })
+    );
+
+  // Debounced save of daily targets/inputs -- avoid a Firestore write per
+  // keystroke. The pending payload is kept so switching person or hiding
+  // the tab flushes it instead of dropping the last edit.
+  const flushPersonSave = async () => {
+    clearTimeout(saveTimer.current);
+    const pending = pendingPersonSave.current;
+    if (!pending) return;
+    try {
+      await fbSavePerson(pending.personId, pending.data);
+      if (pendingPersonSave.current === pending) pendingPersonSave.current = null;
+    } catch (e) {
+      console.error(e);
+      setSaveError(saveErrorMessage(e));
+    }
+  };
   useEffect(() => {
     if (!personId || !loaded) return;
+    pendingPersonSave.current = {
+      personId,
+      data: { inputs, targets, trainingTime, carbTiming, phase, autoLog, autoLogSince, customFoods, savedMeals },
+    };
     clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      fbSavePerson(personId, { inputs, targets, trainingTime, carbTiming, phase, autoLog, autoLogSince, customFoods, savedMeals }).catch((e) => {
-        console.error(e);
-        setSaveError(true);
-      });
-    }, 500);
+    saveTimer.current = setTimeout(flushPersonSave, 500);
     return () => clearTimeout(saveTimer.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [personId, loaded, inputs, targets, trainingTime, carbTiming, phase, autoLog, autoLogSince, customFoods, savedMeals]);
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flushPersonSave();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Left open overnight: roll "today" over so breakfast doesn't land on yesterday.
   useEffect(() => {
@@ -171,23 +268,33 @@ export default function App() {
     };
   }, [today]);
 
-  // Days older than the initial batch load when opened.
+  // Days older than the initial batch load when opened (plus the day
+  // before, for "copy yesterday"). A failed day load is a per-day error
+  // with its own retry -- it must not take down the whole app.
   const dayReady = date in days;
   useEffect(() => {
-    if (!personId || !loaded || dayReady) return;
+    if (!personId || !loaded) return;
     let stale = false;
-    fbLoadDay(personId, date)
-      .then((d) => {
-        if (!stale) setDays((prev) => (date in prev ? prev : { ...prev, [date]: d }));
-      })
-      .catch((e) => {
-        console.error(e);
-        if (!stale) setLoadError(true);
-      });
+    const loadOne = (d, isMain) => {
+      if (d in days) return;
+      withTimeout(fbLoadDay(personId, d), 15000)
+        .then((doc) => {
+          if (!stale) setDays((prev) => (d in prev ? prev : { ...prev, [d]: cleanDay(doc) }));
+        })
+        .catch((e) => {
+          console.error(e);
+          if (!stale && isMain) setDayError(true);
+        });
+    };
+    loadOne(date, true);
+    loadOne(shiftKey(date, -1), false);
     return () => {
       stale = true;
     };
-  }, [personId, loaded, date, dayReady, attempt]);
+    // days read for the already-loaded check; re-running on every days
+    // change would loop. dayAttempt is the manual retry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [personId, loaded, date, dayAttempt]);
 
   // Custom foods join the lookup so solver, search and log all see them.
   const foodLookup = { ...FOOD_LOOKUP, ...Object.fromEntries(customFoods.map((f) => [f.id, f])) };
@@ -290,61 +397,87 @@ export default function App() {
   const planKey = JSON.stringify(planItems);
   useEffect(() => {
     if (!personId || !loaded || !autoLog || !(targets.calories > 0)) return;
-    const start = phase?.startDate || autoLogSince || today;
-    const from = start > shiftKey(today, -31) ? start : shiftKey(today, -31);
-    if (from > today) return;
-    const writes = [];
-    const nextDays = { ...days };
-    let changed = false;
-    for (let d = from; d <= today; d = shiftKey(d, 1)) {
-      const day = nextDays[d];
-      const entries = { ...(day?.entries || {}) };
-      let dayChanged = false;
-      meals.forEach((m, i) => {
-        const items = planItems[i];
-        if (!items || day?.planSkipped?.[m.id]) return;
-        const existing = Object.values(entries).find((e) => e.mealId === m.id);
-        if (existing && (!existing.plan || existing.edited)) return;
-        const entry = {
-          id: existing?.id || `plan_${m.id}`,
-          name: m.name, mealId: m.id, plan: true,
-          loggedAt: existing?.loggedAt || Date.now(),
-          items: items.map((it) => ({ ...it, id: `${m.id}_${it.foodId || it.name}` })),
-        };
-        if (JSON.stringify(existing?.items) !== JSON.stringify(entry.items)) {
-          entries[entry.id] = entry;
-          writes.push(fbSaveEntry(personId, d, d === today ? targets : day?.targets || targets, entry));
-          dayChanged = true;
+    // Debounced: typing a new calorie target shouldn't write 32 days of
+    // entries per keystroke. First run after load is immediate.
+    const delay = autoLogFirstRun.current ? 0 : 700;
+    const timer = setTimeout(() => {
+      autoLogFirstRun.current = false;
+      const start = phase?.startDate || autoLogSince || today;
+      const from = start > shiftKey(today, -31) ? start : shiftKey(today, -31);
+      if (from > today) return;
+      const writes = [];
+      const nextDays = { ...daysRef.current };
+      let changed = false;
+      for (let d = from; d <= today; d = shiftKey(d, 1)) {
+        const day = nextDays[d];
+        const entries = { ...(day?.entries || {}) };
+        let dayChanged = false;
+        meals.forEach((m, i) => {
+          const items = planItems[i];
+          if (!items || day?.planSkipped?.[m.id]) return;
+          const existing = Object.values(entries).find((e) => e.mealId === m.id && e.plan) ||
+            Object.values(entries).find((e) => e.mealId === m.id);
+          if (existing && (!existing.plan || existing.edited)) return;
+          // Past days are history: backfill a missing plan meal, but never
+          // rewrite one that's already logged -- changing the plan today
+          // must not falsify what was eaten (or the averages) last week.
+          if (existing && d !== today) return;
+          const entry = {
+            id: existing?.id || `plan_${m.id}`,
+            name: m.name, mealId: m.id, plan: true,
+            loggedAt: existing?.loggedAt || Date.now(),
+            items: items.map((it, idx) => ({ ...it, id: `${m.id}_${idx}_${it.foodId || it.name}` })),
+          };
+          if (JSON.stringify(existing?.items) !== JSON.stringify(entry.items) || existing?.name !== entry.name) {
+            entries[entry.id] = entry;
+            writes.push(fbSaveEntry(personId, d, d === today ? targets : day?.targets || targets, entry));
+            dayChanged = true;
+          }
+        });
+        // Today only: an untouched plan entry whose meal was removed from
+        // the plan (or emptied / skipped) shouldn't keep counting.
+        if (d === today) {
+          for (const e of Object.values(entries)) {
+            if (!e.plan || e.edited) continue;
+            const idx = meals.findIndex((m) => m.id === e.mealId);
+            if (idx === -1 || !planItems[idx] || day?.planSkipped?.[e.mealId]) {
+              delete entries[e.id];
+              writes.push(fbDeleteEntry(personId, d, e.id));
+              dayChanged = true;
+            }
+          }
         }
-      });
-      if (dayChanged) {
-        nextDays[d] = { ...(day || { date: d }), targets: day?.targets || targets, entries };
-        changed = true;
+        if (dayChanged) {
+          nextDays[d] = { ...(day || { date: d }), targets: d === today ? targets : day?.targets || targets, entries };
+          changed = true;
+        }
       }
-    }
-    if (changed) {
-      // Materializing plan entries into state + Firestore is the external sync.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDays(nextDays);
-      save(Promise.all(writes));
-    }
+      if (changed) {
+        // Materializing plan entries into state + Firestore is the external sync.
+        setDays(nextDays);
+        saveAll(writes);
+      }
+    }, delay);
+    return () => clearTimeout(timer);
     // days intentionally omitted: this runs when plan/targets/today change,
     // and reads the latest days via closure at that moment.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [personId, loaded, autoLog, autoLogSince, phase?.startDate, today, planKey, targets.calories]);
 
   const openPerson = async (p) => {
-    await fbOpenPerson(p, uid);
+    await withTimeout(fbOpenPerson(p, uid), 15000);
     rememberPerson(p);
     setPerson(p);
     setNeedsName(false);
   };
-  const switchPerson = () => {
+  const switchPerson = async () => {
+    await flushPersonSave(); // don't drop the last edit on the way out
     rememberPerson(null);
     window.location.reload();
   };
   const deletePerson = async () => {
     clearTimeout(saveTimer.current); // a pending save would recreate the account
+    pendingPersonSave.current = null;
     await fbDeletePerson(personId, uid);
     switchPerson();
   };
@@ -362,7 +495,7 @@ export default function App() {
     const gone = meals.filter((m) => !next.some((x) => x.id === m.id));
     setMeals(next);
     const writes = [...changed.map((m) => fbSaveMeal(personId, m)), ...gone.map((m) => fbDeleteMeal(personId, m.id))];
-    if (writes.length) save(Promise.all(writes));
+    if (writes.length) saveAll(writes);
   };
   const updateMeal = (id, patch) => applyMeals(meals.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   const removeLastMeal = () => {
@@ -400,11 +533,15 @@ export default function App() {
       </div>
     );
   }
-  if (needsName) return <NameScreen onCheck={(p) => fbPersonExists(p.id)} onOpen={openPerson} />;
+  if (needsName) return <NameScreen onCheck={(p) => withTimeout(fbPersonExists(p.id), 15000)} onOpen={openPerson} />;
   if (!loaded) return <div style={{ padding: "120px 24px", textAlign: "center", color: "#bbb", fontSize: 13 }}>Loading…</div>;
 
-  // No targets = no dashboard. First run goes through setup.
-  if (!(targets.calories > 0)) {
+  // No targets = no dashboard. First run goes through setup -- but only
+  // first run: an existing user who clears the calorie field on Strategy
+  // must not be trapped back into onboarding (which would overwrite their
+  // phase). Any sign of prior setup keeps them in the app.
+  const hasPriorSetup = !!phase || inputs.bodyWeight > 0 || meals.some(hasFoods);
+  if (!(targets.calories > 0) && !hasPriorSetup) {
     return (
       <div style={{ height: "100dvh", overflowY: "auto", background: "#f5f5f5", padding: "16px 20px 24px" }}>
         <div style={{ maxWidth: 720, margin: "0 auto" }}>
@@ -438,7 +575,7 @@ export default function App() {
 
       {saveError && (
         <div style={{ flexShrink: 0, background: "#fff5f5", color: "#a4302a", padding: "10px 20px", fontSize: 12, fontWeight: 700, textAlign: "center" }}>
-          Your last change didn&rsquo;t save. Check your connection and try it again.
+          {saveError}
         </div>
       )}
 
@@ -452,9 +589,11 @@ export default function App() {
             <LogPage
               date={date}
               today={today}
-              onDateChange={setDate}
+              onDateChange={(d) => { setDayError(false); setDate(d); }}
               day={days[date]}
               ready={dayReady}
+              dayError={dayError && !dayReady}
+              onRetryDay={() => { setDayError(false); setDayAttempt((n) => n + 1); }}
               targets={dayTargets}
               meals={meals}
               mealTargets={mealTargetsList}
@@ -465,7 +604,17 @@ export default function App() {
               yesterday={days[shiftKey(date, -1)]}
               onSaveTemplate={(t) => setSavedMeals((prev) => [...prev.filter((x) => x.name !== t.name), t])}
               onDeleteTemplate={(id) => setSavedMeals((prev) => prev.filter((x) => x.id !== id))}
-              onAddCustomFood={(f) => setCustomFoods((prev) => [...prev.filter((x) => x.id !== f.id), f])}
+              customFoods={customFoods}
+              onAddCustomFood={(f) =>
+                setCustomFoods((prev) => {
+                  // Re-creating a food with the same name updates it in
+                  // place (same id, so meals using it keep working).
+                  const existing = prev.find((x) => x.name.toLowerCase() === f.name.toLowerCase());
+                  const food = existing ? { ...f, id: existing.id } : f;
+                  return [...prev.filter((x) => x.id !== food.id), food];
+                })
+              }
+              onDeleteCustomFood={(id) => setCustomFoods((prev) => prev.filter((x) => x.id !== id))}
               saving={saving > 0}
               onSaveEntry={saveEntry}
               onDeleteEntry={deleteEntry}
@@ -494,7 +643,13 @@ export default function App() {
               phase={phase}
               onPhaseChange={setPhase}
               autoLog={autoLog}
-              onAutoLogChange={(v) => { setAutoLog(v); if (v && !autoLogSince) setAutoLogSince(today); }}
+              onAutoLogChange={(v) => {
+                setAutoLog(v);
+                // Turning it back on starts from today (or a future phase
+                // start) -- the days it was off were off on purpose and
+                // must not be backfilled with plan meals.
+                if (v) setAutoLogSince(phase?.startDate > today ? phase.startDate : today);
+              }}
             />
           ) : selectedMeal ? (
             <>

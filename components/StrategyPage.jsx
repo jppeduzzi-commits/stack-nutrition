@@ -73,7 +73,8 @@ export default function StrategyPage({
 
   const setTargetField = (key) => (e) => {
     const raw = e.target.value;
-    const next = { ...targets, [key]: raw === "" ? 0 : Number(raw) };
+    // Clamp: a negative or NaN target would poison every calculation.
+    const next = { ...targets, [key]: raw === "" ? 0 : Math.max(0, Number(raw) || 0) };
     // Macros typed straight in with no calorie goal: calories follow the macros.
     if (!inputs.calories) next.calories = next.proteinG * 4 + next.carbG * 4 + next.fatG * 9;
     onEditTargets(next);
@@ -132,7 +133,7 @@ export default function StrategyPage({
             </div>
             <button
               onClick={() => onRecalc(draft)}
-              disabled={!(calc.calories > 0)}
+              disabled={!calc.valid}
               style={{
                 marginTop: 10,
                 background: "#0a0a0a",
@@ -145,14 +146,15 @@ export default function StrategyPage({
                 letterSpacing: "0.04em",
                 textTransform: "uppercase",
                 cursor: "pointer",
-                opacity: calc.calories > 0 ? 1 : 0.3,
+                opacity: calc.valid ? 1 : 0.3,
               }}
             >
               Calculate targets
             </button>
             <div style={{ fontSize: 10, fontWeight: 600, color: "#bbb", marginTop: 6, lineHeight: 1.4 }}>
-              Applies the calculated numbers above. You can also type any target manually — it stays until you
-              calculate again.
+              {calc.valid
+                ? "Applies the calculated numbers above. You can also type any target manually — it stays until you calculate again."
+                : "Fill in body weight, body fat (or LBM), protein and fat % above to calculate — or type targets manually."}
             </div>
           </>
         )}
@@ -341,10 +343,11 @@ function PctField({ value, name, onCommit }) {
 }
 
 function PhaseFields({ phase, onChange }) {
-  const p = phase || { startDate: "", startWeight: "", goalWeight: "", targetRate: "" };
-  const set = (key, type) => (e) => {
+  const p = phase || { startDate: "", startWeight: "", goalWeight: "", targetRate: "", type: "cut" };
+  const type = ["gain", "maintain"].includes(p.type) ? p.type : "cut";
+  const set = (key, fieldType) => (e) => {
     const raw = e.target.value;
-    onChange({ ...p, [key]: type === "date" ? raw : raw === "" ? "" : Number(raw) });
+    onChange({ ...p, [key]: fieldType === "date" ? raw : raw === "" ? "" : Math.max(0, Number(raw) || 0) });
   };
   const field = (name, key, type = "number", step = "1") => (
     <div>
@@ -353,11 +356,29 @@ function PhaseFields({ phase, onChange }) {
     </div>
   );
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))", gap: 8 }}>
-      {field("Start date", "startDate", "date")}
-      {field("Start wt (lb)", "startWeight")}
-      {field("Goal wt (lb)", "goalWeight")}
-      {field("Loss (lb/wk)", "targetRate", "number", "0.1")}
+    <div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+        {[["cut", "Cut"], ["maintain", "Maintain"], ["gain", "Gain"]].map(([key, lbl]) => (
+          <button
+            key={key}
+            onClick={() => onChange({ ...p, type: key })}
+            aria-pressed={type === key}
+            style={{
+              flex: 1, padding: "7px 6px", borderRadius: 10, fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "inherit",
+              border: `1.5px solid ${type === key ? "#0a0a0a" : "#e8e8e8"}`,
+              background: type === key ? "#0a0a0a" : "#fff", color: type === key ? "#fff" : "#0a0a0a",
+            }}
+          >
+            {lbl}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))", gap: 8 }}>
+        {field("Start date", "startDate", "date")}
+        {field("Start wt (lb)", "startWeight")}
+        {field("Goal wt (lb)", "goalWeight")}
+        {type !== "maintain" && field(type === "gain" ? "Gain (lb/wk)" : "Loss (lb/wk)", "targetRate", "number", "0.1")}
+      </div>
     </div>
   );
 }

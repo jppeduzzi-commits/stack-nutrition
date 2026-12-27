@@ -140,8 +140,6 @@ export default function App() {
   const [steps, setSteps] = useState({}); // date → step count
   const [photos, setPhotos] = useState({}); // date → compressed data URL
   const [phase, setPhase] = useState(null); // { startDate, startWeight, goalWeight, targetRate }
-  const [autoLog, setAutoLog] = useState(true);
-  const [autoLogSince, setAutoLogSince] = useState(null);
   const [customFoods, setCustomFoods] = useState([]);
   const [savedMeals, setSavedMeals] = useState([]); // templates: { id, name, items }
   const [today, setToday] = useState(() => dateKey());
@@ -159,10 +157,9 @@ export default function App() {
   const [copySignal, setCopySignal] = useState(0); // bump to open LogPage's copy sheet
   const saveTimer = useRef(null);
   const pendingPersonSave = useRef(null); // { personId, data } awaiting debounce
-  const autoLogFirstRun = useRef(true);
   const daysRef = useRef({});
   const mainRef = useRef(null);
-  daysRef.current = days; // auto-log's debounce must see the latest log
+  daysRef.current = days;
   const personId = person?.id;
 
   // Anonymous sign-in satisfies the Firestore rules; the name is the identity.
@@ -211,14 +208,6 @@ export default function App() {
         if (doc?.carbTiming === "shift" || doc?.carbTiming === "even") setCarbTiming(doc.carbTiming);
         if (typeof doc?.calcKey === "string") setCalcKey(doc.calcKey);
         if (doc?.phase) setPhase(cleanPhase(doc.phase));
-        if (doc?.autoLog != null) setAutoLog(!!doc.autoLog);
-        setAutoLogSince(
-          /^\d{4}-\d{2}-\d{2}$/.test(doc?.autoLogSince || "")
-            ? doc.autoLogSince
-            : /^\d{4}-\d{2}-\d{2}$/.test(doc?.phase?.startDate || "")
-              ? doc.phase.startDate
-              : dateKey()
-        );
         if (Array.isArray(doc?.customFoods)) setCustomFoods(doc.customFoods.map(cleanFood).filter(Boolean));
         if (Array.isArray(doc?.savedMeals))
           setSavedMeals(doc.savedMeals.filter((t) => t && t.id && t.name && Array.isArray(t.items)));
@@ -314,13 +303,13 @@ export default function App() {
     if (!personId || !loaded) return;
     pendingPersonSave.current = {
       personId,
-      data: { inputs, targets, trainingTime, carbTiming, phase, autoLog, autoLogSince, customFoods, savedMeals, calcKey },
+      data: { inputs, targets, trainingTime, carbTiming, phase, autoLog: false, customFoods, savedMeals, calcKey },
     };
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(flushPersonSave, 500);
     return () => clearTimeout(saveTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personId, loaded, inputs, targets, trainingTime, carbTiming, phase, autoLog, autoLogSince, customFoods, savedMeals, calcKey]);
+  }, [personId, loaded, inputs, targets, trainingTime, carbTiming, phase, customFoods, savedMeals, calcKey]);
   useEffect(() => {
     const onHide = () => {
       if (document.visibilityState === "hidden") flushPersonSave();
@@ -406,7 +395,7 @@ export default function App() {
   const saveEntry = async (entry, undo) => {
     const before = days[date]?.entries?.[entry.id];
     const prevSkipped = days[date]?.planSkipped || {};
-    // Hand-editing a plan entry makes it an exception: auto-log leaves it alone.
+    // Hand-editing a plan entry makes it an exception for that day.
     if (entry.plan && before && JSON.stringify(before.items) !== JSON.stringify(entry.items)) entry = { ...entry, edited: true };
     setEntry(date, entry.id, entry);
     if (!(await save(fbSaveEntry(personId, date, dayTargets, entry)))) return setEntry(date, entry.id, before);
@@ -461,7 +450,7 @@ export default function App() {
     if (!item) return;
     if (before.items.length <= 1) return deleteEntry(entryId, item.name);
     const prevSkipped = days[date]?.planSkipped || {};
-    // Hand-editing a plan entry makes it an exception auto-log leaves alone.
+    // Hand-editing a plan entry makes it an exception for that day.
     const next = { ...before, items: before.items.filter((i) => i.id !== itemId), ...(before.plan ? { edited: true } : {}) };
     setEntry(date, entryId, next);
     if (!(await save(fbSaveEntry(personId, date, dayTargets, next)))) return setEntry(date, entryId, before);
@@ -555,83 +544,10 @@ export default function App() {
   ]);
   const calcStale = !!daySolution && calcKey !== currentCalcKey;
 
-  // Auto-log: the plan logs itself every day from the phase start (or the
-  // day auto-log was switched on). Materialized entries are real log
-  // entries with plan:true, so past days keep exactly what was eaten even
-  // after the plan changes. Exceptions win: a deleted plan meal is
-  // remembered in planSkipped, a hand-edited one is flagged edited, and a
-  // manually logged meal blocks the plan copy for that meal that day.
-  // Untouched plan entries follow plan/target changes (e.g. a carb cut).
+  // Meal templates are only a starting point: nothing logs itself.
+  // Days start empty; Copy from yesterday, Use plan, or Calculate day
+  // logs meals explicitly for the viewed day only.
   const planItems = meals.map((m, i) => itemsFromMeal(m, daySolution?.meals?.[i] || solveMeal(m, null, foodLookup, mealTargetsList[i]), foodLookup));
-  const planKey = JSON.stringify(planItems);
-  useEffect(() => {
-    if (!personId || !loaded || !autoLog || !(targets.calories > 0)) return;
-    // Debounced: typing a new calorie target shouldn't write 32 days of
-    // entries per keystroke. First run after load is immediate.
-    const delay = autoLogFirstRun.current ? 0 : 700;
-    const timer = setTimeout(() => {
-      autoLogFirstRun.current = false;
-      const start = phase?.startDate || autoLogSince || today;
-      const from = start > shiftKey(today, -31) ? start : shiftKey(today, -31);
-      if (from > today) return;
-      const writes = [];
-      const nextDays = { ...daysRef.current };
-      let changed = false;
-      for (let d = from; d <= today; d = shiftKey(d, 1)) {
-        const day = nextDays[d];
-        const entries = { ...(day?.entries || {}) };
-        let dayChanged = false;
-        meals.forEach((m, i) => {
-          const items = planItems[i];
-          if (!items || day?.planSkipped?.[m.id]) return;
-          const existing = Object.values(entries).find((e) => e.mealId === m.id && e.plan) ||
-            Object.values(entries).find((e) => e.mealId === m.id);
-          if (existing && (!existing.plan || existing.edited)) return;
-          // Past days are history: backfill a missing plan meal, but never
-          // rewrite one that's already logged -- changing the plan today
-          // must not falsify what was eaten (or the averages) last week.
-          if (existing && d !== today) return;
-          const entry = {
-            id: existing?.id || `plan_${m.id}`,
-            name: m.name, mealId: m.id, plan: true,
-            loggedAt: existing?.loggedAt || Date.now(),
-            items: items.map((it, idx) => ({ ...it, id: `${m.id}_${idx}_${it.foodId || it.name}` })),
-          };
-          if (JSON.stringify(existing?.items) !== JSON.stringify(entry.items) || existing?.name !== entry.name) {
-            entries[entry.id] = entry;
-            writes.push(fbSaveEntry(personId, d, d === today ? targets : day?.targets || targets, entry));
-            dayChanged = true;
-          }
-        });
-        // Today only: an untouched plan entry whose meal was removed from
-        // the plan (or emptied / skipped) shouldn't keep counting.
-        if (d === today) {
-          for (const e of Object.values(entries)) {
-            if (!e.plan || e.edited) continue;
-            const idx = meals.findIndex((m) => m.id === e.mealId);
-            if (idx === -1 || !planItems[idx] || day?.planSkipped?.[e.mealId]) {
-              delete entries[e.id];
-              writes.push(fbDeleteEntry(personId, d, e.id));
-              dayChanged = true;
-            }
-          }
-        }
-        if (dayChanged) {
-          nextDays[d] = { ...(day || { date: d }), targets: d === today ? targets : day?.targets || targets, entries };
-          changed = true;
-        }
-      }
-      if (changed) {
-        // Materializing plan entries into state + Firestore is the external sync.
-        setDays(nextDays);
-        saveAll(writes);
-      }
-    }, delay);
-    return () => clearTimeout(timer);
-    // days intentionally omitted: this runs when plan/targets/today change,
-    // and reads the latest days via closure at that moment.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personId, loaded, autoLog, autoLogSince, phase?.startDate, today, planKey, targets.calories]);
 
   const openPerson = async (p) => {
     await withTimeout(fbOpenPerson(p, uid));
@@ -747,8 +663,7 @@ export default function App() {
   // Copy selected meals from the day before the viewed day into the same
   // meal slots on the viewed day -- foods and grams exactly as logged,
   // fresh item ids. A slot that already has an entry is replaced in place
-  // (same entry id, flagged edited if it was a plan entry so auto-log
-  // leaves the copy alone); the sheet confirms before that happens. The
+  // (same entry id, flagged edited if it was a plan entry); the sheet confirms before that happens. The
   // whole copy is one Undo.
   const copyFromPrevDay = async (selectedKeys) => {
     const prevDate = shiftKey(date, -1);
@@ -801,10 +716,8 @@ export default function App() {
     }
   };
 
-  // Accountability prompt's "use plan": log today's plan meals once,
-  // without flipping auto-log on for every day. Entries are plain plan
-  // entries, so Calculate day (and auto-log, if switched on later) can
-  // still update them like any other untouched plan meal.
+  // "Use plan": log today's template meals once, explicitly. Calculate
+  // day can still update untouched plan entries for the viewed day.
   const logPlanToday = () => {
     const day = daysRef.current[today];
     const entries = { ...(day?.entries || {}) };
@@ -884,8 +797,6 @@ export default function App() {
               setInputs(i);
               setTargets(t);
               setPhase(p);
-              setAutoLog(true);
-              setAutoLogSince(p.startDate);
               setActiveTab("log");
             }}
           />
@@ -894,19 +805,13 @@ export default function App() {
     );
   }
 
-  // Accountability prompt: today is empty and the plan isn't about to log
-  // itself (auto-log off, or on but not started / nothing to log). If
-  // auto-log will materialize today, there is nothing to ask. Skipping a
-  // meal today also counts as having made the call, so no prompt then.
+  // Accountability prompt: today starts empty; prompt to copy yesterday,
+  // use the plan template, or start fresh. Nothing logs itself.
   const todayDay = days[today];
   const todayEntries = Object.values(todayDay?.entries || {}).filter((e) => e?.items?.length);
-  const planWillMaterialize =
-    autoLog && targets.calories > 0 && planItems.some(Boolean) &&
-    today >= (phase?.startDate || autoLogSince || today);
   const showLogPrompt =
     (activeTab === "dashboard" || activeTab === "log") &&
-    today in days && !todayEntries.length && !planWillMaterialize &&
-    !Object.keys(todayDay?.planSkipped || {}).length &&
+    today in days && !todayEntries.length &&
     promptDismissedFor !== `${personId}:${today}`;
   const planHasFood = planItems.some(Boolean);
 
@@ -1068,14 +973,6 @@ export default function App() {
               steps={steps}
               today={today}
               maintenance={calculateTargets(inputs).maintenance}
-              autoLog={autoLog}
-              onAutoLogChange={(v) => {
-                setAutoLog(v);
-                // Turning it back on starts from today (or a future phase
-                // start) -- the days it was off were off on purpose and
-                // must not be backfilled with plan meals.
-                if (v) setAutoLogSince(phase?.startDate > today ? phase.startDate : today);
-              }}
             />
           ) : null}
         </div>

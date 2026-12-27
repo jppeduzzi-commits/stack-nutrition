@@ -9,8 +9,9 @@ import MacroSummary from "./MacroSummary";
 
 // One sheet, MacroFactor-style: compact day totals, one Calculate day
 // button, then each meal once with its foods inline. There is no separate
-// plan list and eaten list -- the auto-logged plan entry IS the meal's
-// entry, and editing its rows edits that day. Foods added to a meal on
+// plan list and eaten list. Days start empty -- no auto-log, no future
+// preview. Copy from yesterday / Use plan / Calculate day logs explicitly.
+// Foods added to a meal on
 // today/a future day join the daily plan (Calculate day sets their
 // grams); on a past day, or a day already edited by hand, added foods go
 // to that day only so history is never rewritten.
@@ -52,11 +53,7 @@ export default function LogPage({
       entries.find((e) => e.mealId === meal.id && !claimed.has(e.id)) ||
       null;
     if (entry) claimed.add(entry.id);
-    // No entry yet on today/a future day: show the solved plan itself.
-    // Editing those rows materializes an edited entry for that day.
-    const previewItems = !entry && !isPast && !skipped[meal.id]
-      ? itemsFromMeal(meal, daySolution?.meals?.[i], foodLookup)
-      : null;
+    const previewItems = null; // days start empty; template is not previewed
     return { meal, entry, previewItems, skipped: !!skipped[meal.id] && !entry };
   });
   const extraEntries = entries.filter((e) => !claimed.has(e.id));
@@ -366,7 +363,7 @@ function CopySheet({ prevLabel, dateLabel, options, ready, loadError, onRetry, s
   const allSelected = options.length > 0 && options.every((o) => isSelected(o.key));
   const chosen = options.filter((o) => isSelected(o.key));
   // A chosen meal replaces what's logged in that slot on the viewed day.
-  // A plan preview doesn't count -- nothing has been logged there yet.
+  // Nothing logged there yet.
   const conflicts = chosen.filter((o) =>
     o.mealId
       ? sections.find((s) => s.meal.id === o.mealId)?.entry?.items?.length > 0
@@ -534,7 +531,7 @@ function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, on
   };
 
   const saveCurrentAsRecipe = () => {
-    const items = section?.entry?.items || section?.previewItems || [];
+    const items = section?.entry?.items || [];
     if (!items.length) { window.alert(`${meal.name} has no foods to save yet.`); return; }
     const name = window.prompt("Recipe name", meal.name);
     if (name?.trim()) onSaveRecipe({ id: newId("recipe"), name: name.trim(), items: items.map((i) => ({ ...i, id: newId("item") })) });
@@ -846,7 +843,7 @@ function MealSection({
           )}
           {isPreview && <span style={{ fontSize: 9, fontWeight: 800, color: "#10B981", marginLeft: 6, letterSpacing: "0.06em" }}>PLAN</span>}
           <div style={{ fontSize: 11, fontWeight: 600, color: "#888" }}>
-            {skipped ? "Removed from this day" : items.length ? macroLine(sumItems(items)) : "No foods yet"}
+            {skipped ? "Removed from this day" : items.length ? macroLine(sumItems(items)) : "Nothing logged yet"}
           </div>
           {!skipped && items.length > 0 && <MealMacroChips totals={sumItems(items)} />}
         </div>
@@ -864,7 +861,7 @@ function MealSection({
           </div>
           <AddFoodInline
             mealName={meal.name}
-            hint={addToPlan ? "Adds to your daily plan — Calculate day sets the grams." : "Adds to this day only."}
+            hint={addToPlan ? "Adds to your meal template — Calculate day logs it with solved grams." : "Adds to this day only."}
             allFoods={allFoods}
             customFoods={customFoods}
             onAddCustomFood={onAddCustomFood}

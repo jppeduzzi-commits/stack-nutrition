@@ -40,7 +40,7 @@ const CARB_TIMING_OPTIONS = [
   { key: "shift", label: "Near workout" },
 ];
 
-// Settings only: daily targets, phase, auto-log, carb timing. Meals are
+// Settings only: daily targets, phase, carb timing. Meals are
 // built and logged in one place on the Food Log tab (MacroFactor-style),
 // so there are not two pages doing the same job.
 export default function StrategyPage({
@@ -67,8 +67,6 @@ export default function StrategyPage({
   steps,
   today,
   maintenance,
-  autoLog,
-  onAutoLogChange,
 }) {
   const [draft, setDraft] = useState(() => ({
     bodyFatPct: "", lbmMode: "bf", phaseType: "cut", rateLbPerWeek: 1.0, activity: "moderate",
@@ -101,7 +99,7 @@ export default function StrategyPage({
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div>
         <div style={{ fontSize: 22, fontWeight: 900, letterSpacing: "-0.02em" }}>Strategy &amp; settings</div>
-        <div style={{ fontSize: 12, fontWeight: 600, color: "#888", marginTop: 2 }}>Goal, weekly check-in, program targets, and your auto-log plan — one place.</div>
+        <div style={{ fontSize: 12, fontWeight: 600, color: "#888", marginTop: 2 }}>Goal, weekly check-in, program targets, and your meal plan — one place.</div>
       </div>
       <CheckInPanel phase={phase} days={days} weights={weights} steps={steps} today={today} targets={targets} maintenance={maintenance} onEditTargets={onEditTargets} onPhaseChange={onPhaseChange} />
       <section style={card}>
@@ -173,18 +171,11 @@ export default function StrategyPage({
 
       <section style={card}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-          <div style={sectionLabel}>Goal &amp; auto-log plan</div>
-          <button
-            onClick={() => onAutoLogChange(!autoLog)}
-            aria-pressed={!!autoLog}
-            style={{ border: `1.5px solid ${autoLog ? "#0a0a0a" : "#e8e8e8"}`, background: autoLog ? "#0a0a0a" : "#fff", color: autoLog ? "#fff" : "#888", borderRadius: 16, padding: "6px 12px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}
-          >
-            Auto-log {autoLog ? "on" : "off"}
-          </button>
+          <div style={sectionLabel}>Goal &amp; meal plan</div>
         </div>
         <div style={{ fontSize: 11, fontWeight: 600, color: "#888", lineHeight: 1.5, marginBottom: 10 }}>
-          Same meals every day? The plan logs itself from the phase start date. Meals and foods are
-          edited on the Food Log — one sheet, one Calculate day button.
+          Days start empty. Each morning, copy yesterday&apos;s meals or log your plan
+          template from the Food Log — one sheet, one Calculate day button.
         </div>
         <PhaseFields phase={phase} onChange={onPhaseChange} />
       </section>

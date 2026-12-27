@@ -465,14 +465,25 @@ export default function App() {
     // with its original flags; a plan preview goes back to no entry at
     // all, so nothing counts as eaten and no EDITED flag remains. A
     // multi-entry snapshot (copy from yesterday) restores every slot.
-    setDays((prev) => ({ ...prev, [d]: applyUndoToDay(prev[d], snapshot) }));
-    const dayTargetsFor = d < today ? days[d]?.targets || targets : targets;
-    const restore = (id, before) =>
-      before ? fbSaveEntry(personId, d, dayTargetsFor, before) : fbDeleteEntry(personId, d, id);
-    const writes = snapshot.beforeEntries
-      ? Object.entries(snapshot.beforeEntries).map(([id, before]) => restore(id, before))
-      : [restore(snapshot.entryId, snapshot.beforeEntry)];
-    await saveAll([...writes, fbSaveDayFields(personId, d, { planSkipped })]);
+    // A multi-day copy snapshot carries every touched date; undo all of
+    // them together. Single-day snapshots keep the original shape.
+    const touched = snapshot.days || { [d]: { beforeEntries: snapshot.beforeEntries, beforeEntry: snapshot.beforeEntry, entryId: snapshot.entryId, planSkipped } };
+    setDays((prev) => {
+      const next = { ...prev };
+      for (const [dayKey, snap] of Object.entries(touched))
+        next[dayKey] = applyUndoToDay(prev[dayKey], { date: dayKey, ...snap });
+      return next;
+    });
+    const writes = [];
+    for (const [dayKey, snap] of Object.entries(touched)) {
+      const dayTargetsFor = dayKey < today ? days[dayKey]?.targets || targets : targets;
+      const restore = (id, before) =>
+        before ? fbSaveEntry(personId, dayKey, dayTargetsFor, before) : fbDeleteEntry(personId, dayKey, id);
+      if (snap.beforeEntries) writes.push(...Object.entries(snap.beforeEntries).map(([id, before]) => restore(id, before)));
+      else writes.push(restore(snap.entryId, snap.beforeEntry));
+      writes.push(fbSaveDayFields(personId, dayKey, { planSkipped: snap.planSkipped || {} }));
+    }
+    await saveAll(writes);
   };
 
   const putWeight = (d, lb) =>
@@ -665,54 +676,86 @@ export default function App() {
   // fresh item ids. A slot that already has an entry is replaced in place
   // (same entry id, flagged edited if it was a plan entry); the sheet confirms before that happens. The
   // whole copy is one Undo.
-  const copyFromPrevDay = async (selectedKeys) => {
+  const copyFromPrevDay = async (selectedKeys, dayCount = 1) => {
     const prevDate = shiftKey(date, -1);
     const options = mealCopyOptions(daysRef.current[prevDate], meals).filter((o) => selectedKeys.includes(o.key));
+    const count = Math.min(90, Math.max(1, Math.round(Number(dayCount) || 1)));
     if (!options.length) return;
-    const day = daysRef.current[date];
-    const entries = { ...(day?.entries || {}) };
-    const prevSkipped = day?.planSkipped || {};
-    const planSkipped = { ...prevSkipped };
-    const beforeEntries = {};
-    const writes = [];
-    const claimed = new Set(); // one existing entry is replaced at most once
-    for (const opt of options) {
-      let existing = null;
-      if (opt.mealId) {
-        existing =
-          Object.values(entries).find((e) => e.mealId === opt.mealId && e.plan && !claimed.has(e.id)) ||
-          Object.values(entries).find((e) => e.mealId === opt.mealId && !claimed.has(e.id)) ||
-          null;
-        delete planSkipped[opt.mealId]; // copying into a skipped meal un-skips it
-      } else {
-        // Ungrouped entry: replace a same-named ungrouped entry, else add.
-        existing = Object.values(entries).find((e) => !e.mealId && e.name === opt.name && !claimed.has(e.id)) || null;
-      }
-      if (existing) claimed.add(existing.id);
-      const entry = {
-        id: existing?.id || newId("entry"),
-        name: opt.name,
-        mealId: opt.mealId,
-        ...(existing?.plan ? { plan: true, edited: true } : {}),
-        loggedAt: existing?.loggedAt || Date.now(),
-        items: copyItems(opt.items),
-      };
-      beforeEntries[entry.id] = existing || null;
-      entries[entry.id] = entry;
-      writes.push(fbSaveEntry(personId, date, dayTargets, entry));
+    const targetDates = Array.from({ length: count }, (_, i) => shiftKey(date, i));
+    // Load every target day first: a slot that already has foods is only
+    // replaced after the sheet's confirmation, and Undo needs the exact
+    // prior state of every day the copy touches. A failed load aborts
+    // the whole copy -- nothing is overwritten blind.
+    const loadedDays = {};
+    try {
+      await Promise.all(targetDates.map(async (d) => {
+        loadedDays[d] = d in daysRef.current ? daysRef.current[d] : cleanDay(await withTimeout(fbLoadDay(personId, d), 10000));
+      }));
+    } catch (e) {
+      console.error(e);
+      setSaveError("Couldn't load the days to copy into. Nothing has been changed.");
+      return;
     }
-    if (JSON.stringify(planSkipped) !== JSON.stringify(prevSkipped))
-      writes.push(fbSaveDayFields(personId, date, { planSkipped }));
-    setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), targets: dayTargets, entries, planSkipped } }));
+    const nextDays = {};
+    const undoDays = {};
+    const writes = [];
+    for (const d of targetDates) {
+      const day = loadedDays[d];
+      const entries = { ...(day?.entries || {}) };
+      const prevSkipped = day?.planSkipped || {};
+      const planSkipped = { ...prevSkipped };
+      const beforeEntries = {};
+      const claimed = new Set(); // one existing entry is replaced at most once
+      const targetsForDay = d < today && day?.targets ? day.targets : targets;
+      for (const opt of options) {
+        let existing = null;
+        if (opt.mealId) {
+          existing =
+            Object.values(entries).find((e) => e.mealId === opt.mealId && e.plan && !claimed.has(e.id)) ||
+            Object.values(entries).find((e) => e.mealId === opt.mealId && !claimed.has(e.id)) ||
+            null;
+          delete planSkipped[opt.mealId]; // copying into a skipped meal un-skips it
+        } else {
+          existing = Object.values(entries).find((e) => !e.mealId && e.name === opt.name && !claimed.has(e.id)) || null;
+        }
+        if (existing) claimed.add(existing.id);
+        const entry = {
+          id: existing?.id || newId("entry"),
+          name: opt.name,
+          mealId: opt.mealId,
+          ...(existing?.plan ? { plan: true, edited: true } : {}),
+          loggedAt: existing?.loggedAt || Date.now(),
+          items: copyItems(opt.items),
+        };
+        beforeEntries[entry.id] = existing || null;
+        entries[entry.id] = entry;
+        writes.push(fbSaveEntry(personId, d, targetsForDay, entry));
+      }
+      if (JSON.stringify(planSkipped) !== JSON.stringify(prevSkipped))
+        writes.push(fbSaveDayFields(personId, d, { planSkipped }));
+      nextDays[d] = { ...(day || { date: d }), targets: targetsForDay, entries, planSkipped };
+      undoDays[d] = { beforeEntries, planSkipped: prevSkipped };
+    }
+    setDays((prev) => ({ ...prev, ...nextDays }));
     if (await saveAll(writes)) {
       const n = options.length;
       setLastDeleted(undoSnapshotMulti(
-        date, beforeEntries, prevSkipped, "copied meals",
-        `Copied ${n} meal${n === 1 ? "" : "s"} from ${prevDate === shiftKey(today, -1) && date === today ? "yesterday" : "the day before"}.`
+        date, undoDays[date].beforeEntries, undoDays[date].planSkipped, "copied meals",
+        count === 1
+          ? `Copied ${n} meal${n === 1 ? "" : "s"} from ${prevDate === shiftKey(today, -1) && date === today ? "yesterday" : "the day before"}.`
+          : `Copied ${n} meal${n === 1 ? "" : "s"} × ${count} days.`,
+        undoDays
       ));
     } else {
-      // Put the day back exactly as it was; the save error is already shown.
-      setDays((prev) => ({ ...prev, [date]: day }));
+      // Put every touched day back exactly as it was; error already shown.
+      setDays((prev) => {
+        const next = { ...prev };
+        for (const d of targetDates) {
+          if (loadedDays[d]) next[d] = loadedDays[d];
+          else delete next[d];
+        }
+        return next;
+      });
     }
   };
 
@@ -866,7 +909,7 @@ export default function App() {
                   onClick={() => { setDate(today); setLogReturn(null); setFocusMealId(null); setActiveTab("log"); setCopySignal((n) => n + 1); }}
                   style={{ background: "#fff", color: "#0a0a0a", border: "none", borderRadius: 16, padding: "9px 14px", fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", minHeight: 40 }}
                 >
-                  Copy yesterday
+                  Copy meals
                 </button>
                 {planHasFood && (
                   <button

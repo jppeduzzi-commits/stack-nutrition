@@ -205,7 +205,7 @@ export default function LogPage({
             onClick={() => setCopyOpen(true)}
             style={{ ...pill, alignSelf: "stretch", padding: "11px 18px", fontSize: 13, minHeight: 44 }}
           >
-            Copy from {date === today ? "yesterday" : prevLabel}…
+            Copy meals…
           </button>
           {isPast && (
             <div style={{ fontSize: 11, fontWeight: 700, color: "#aaa", textAlign: "center" }}>
@@ -285,6 +285,8 @@ export default function LogPage({
         <CopySheet
           key={date}
           prevLabel={prevLabel}
+          date={date}
+          today={today}
           dateLabel={formatKey(date, today)}
           options={copyOptions}
           ready={prevDayReady}
@@ -293,7 +295,7 @@ export default function LogPage({
           sections={sections}
           extraEntries={extraEntries}
           onClose={() => setCopyOpen(false)}
-          onCopy={(keys) => { setCopyOpen(false); onCopyFromPrevDay(keys); }}
+          onCopy={(keys, dayCount) => { setCopyOpen(false); onCopyFromPrevDay(keys, dayCount); }}
         />
       )}
     </div>
@@ -344,11 +346,18 @@ function TimingToggle({ carbTiming, onCarbTimingChange, trainingInfo }) {
 // meal that was logged, Select all, and a replace confirmation when a
 // chosen meal already has foods on the viewed day. Copied meals land in
 // the same slots (Breakfast → Breakfast), never one combined blob.
-function CopySheet({ prevLabel, dateLabel, options, ready, loadError, onRetry, sections, extraEntries, onClose, onCopy }) {
+function CopySheet({ prevLabel, date, today, dateLabel, options, ready, loadError, onRetry, sections, extraEntries, onClose, onCopy }) {
   // null = everything selected (the default, including options that land
   // after the sheet opens while the previous day is still loading).
   const [selected, setSelected] = useState(null);
   const [confirming, setConfirming] = useState(false);
+  // How many days to copy into, starting on the viewed day.
+  const [duration, setDuration] = useState(1); // 1 | 7 | 14 | 15 | 30 | "custom"
+  const [customDays, setCustomDays] = useState("10");
+  const dayCount = duration === "custom"
+    ? Math.min(90, Math.max(1, Math.round(Number(customDays) || 1)))
+    : duration;
+  const endLabel = formatKey(shiftKey(date, dayCount - 1), today);
   const isSelected = (key) => selected === null || selected.has(key);
 
   const toggle = (key) => {
@@ -374,7 +383,7 @@ function CopySheet({ prevLabel, dateLabel, options, ready, loadError, onRetry, s
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Copy meals from ${prevLabel}`}
+      aria-label="Copy meals"
       onClick={onClose}
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 60, display: "flex", alignItems: "flex-end", justifyContent: "center" }}
     >
@@ -384,9 +393,9 @@ function CopySheet({ prevLabel, dateLabel, options, ready, loadError, onRetry, s
       >
         <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 17, fontWeight: 900 }}>Copy from {prevLabel}</div>
+            <div style={{ fontSize: 17, fontWeight: 900 }}>Copy meals</div>
             <div style={{ fontSize: 12, fontWeight: 600, color: "#888", lineHeight: 1.5, marginTop: 2 }}>
-              Pick the meals to copy into {dateLabel}. Each one lands in its own meal slot, foods and grams included.
+              Pick the meals from {prevLabel} to copy, and how many days to copy them for, starting {dateLabel}. Each one lands in its own meal slot, foods and grams included.
             </div>
           </div>
           <button type="button" aria-label="Close" onClick={onClose}
@@ -454,13 +463,56 @@ function CopySheet({ prevLabel, dateLabel, options, ready, loadError, onRetry, s
               })}
             </div>
 
+            <div style={{ marginTop: 16 }}>
+              <div style={{ fontSize: 13, fontWeight: 900, marginBottom: 8 }}>Copy for how many days?</div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                {[1, 7, 14, 15, 30].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-pressed={duration === n}
+                    onClick={() => { setConfirming(false); setDuration(n); }}
+                    style={{ ...(duration === n ? dark : pill), minHeight: 44, padding: "10px 14px", fontSize: 13 }}
+                  >
+                    {n} day{n === 1 ? "" : "s"}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  aria-pressed={duration === "custom"}
+                  onClick={() => { setConfirming(false); setDuration("custom"); }}
+                  style={{ ...(duration === "custom" ? dark : pill), minHeight: 44, padding: "10px 14px", fontSize: 13 }}
+                >
+                  Custom
+                </button>
+                {duration === "custom" && (
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 800 }}>
+                    <input
+                      type="number" inputMode="numeric" min={1} max={90}
+                      value={customDays}
+                      onChange={(e) => { setConfirming(false); setCustomDays(e.target.value); }}
+                      aria-label="Custom number of days"
+                      style={{ ...gramsInput, width: 76, textAlign: "center" }}
+                    />
+                    days
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "#888", marginTop: 8, lineHeight: 1.5 }}>
+                {chosen.length} meal{chosen.length === 1 ? "" : "s"} × {dayCount} day{dayCount === 1 ? "" : "s"}
+                {dayCount > 1 ? ` — ${dateLabel} through ${endLabel}` : ` — ${dateLabel}`}
+              </div>
+            </div>
+
             {confirming ? (
               <div style={{ marginTop: 14, background: "#fffbeb", borderRadius: 12, padding: "12px", fontSize: 12, fontWeight: 700, color: "#555", lineHeight: 1.55 }}>
-                {conflicts.map((c) => c.name).join(", ")} already {conflicts.length === 1 ? "has" : "have"} foods on {dateLabel}.
-                Copying replaces {conflicts.length === 1 ? "it" : "them"} — you can Undo right after.
+                {conflicts.length > 0 && <>{conflicts.map((c) => c.name).join(", ")} already {conflicts.length === 1 ? "has" : "have"} foods on {dateLabel}. </>}
+                {dayCount > 1
+                  ? <>Copying {chosen.length} meal{chosen.length === 1 ? "" : "s"} × {dayCount} days replaces any of those meals already logged on those days — you can Undo the whole copy right after.</>
+                  : <>Copying replaces {conflicts.length === 1 ? "it" : "them"} — you can Undo right after.</>}
                 <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
-                  <button type="button" onClick={() => onCopy(chosen.map((o) => o.key))} style={{ ...dark, padding: "10px 16px", fontSize: 13, minHeight: 44 }}>
-                    Replace &amp; copy {chosen.length} meal{chosen.length === 1 ? "" : "s"}
+                  <button type="button" onClick={() => onCopy(chosen.map((o) => o.key), dayCount)} style={{ ...dark, padding: "10px 16px", fontSize: 13, minHeight: 44 }}>
+                    {conflicts.length ? "Replace & copy" : "Copy"} {chosen.length} meal{chosen.length === 1 ? "" : "s"} × {dayCount} day{dayCount === 1 ? "" : "s"}
                   </button>
                   <button type="button" onClick={() => setConfirming(false)} style={{ ...pill, padding: "10px 16px", fontSize: 13, minHeight: 44 }}>
                     Keep editing
@@ -472,10 +524,10 @@ function CopySheet({ prevLabel, dateLabel, options, ready, loadError, onRetry, s
                 <button
                   type="button"
                   disabled={!chosen.length}
-                  onClick={() => (conflicts.length ? setConfirming(true) : onCopy(chosen.map((o) => o.key)))}
+                  onClick={() => (conflicts.length || dayCount > 1 ? setConfirming(true) : onCopy(chosen.map((o) => o.key), dayCount))}
                   style={{ ...dark, padding: "11px 18px", fontSize: 13, minHeight: 44, opacity: chosen.length ? 1 : 0.3 }}
                 >
-                  Copy {chosen.length} meal{chosen.length === 1 ? "" : "s"} to {dateLabel}
+                  Copy {chosen.length} meal{chosen.length === 1 ? "" : "s"} × {dayCount} day{dayCount === 1 ? "" : "s"}
                 </button>
                 <button type="button" onClick={onClose} style={{ ...pill, padding: "11px 18px", fontSize: 13, minHeight: 44 }}>
                   Cancel

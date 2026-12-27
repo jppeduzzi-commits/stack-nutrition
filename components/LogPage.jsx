@@ -18,12 +18,12 @@ import MacroSummary from "./MacroSummary";
 // grams of foods already on the day; Copy meals is the only way meals
 // move between days. Adding a food adds it to that day, deleting a
 // meal deletes it from that day, and a timeline + re-adds one.
-const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 16, padding: "14px", boxShadow: "0 1px 3px rgba(0,0,0,0.04)" };
-const pill = { border: "1.5px solid #e8e8e8", background: "#fff", borderRadius: 16, padding: "6px 12px", fontSize: 12, fontWeight: 800, color: "#0a0a0a", cursor: "pointer", flexShrink: 0, fontFamily: "inherit" };
+const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 12, padding: "9px 10px", boxShadow: "0 1px 3px rgba(0,0,0,0.04)" };
+const pill = { border: "1.5px solid #e8e8e8", background: "#fff", borderRadius: 16, padding: "5px 10px", fontSize: 12, fontWeight: 800, color: "#0a0a0a", cursor: "pointer", flexShrink: 0, fontFamily: "inherit" };
 const dark = { ...pill, background: "#0a0a0a", borderColor: "#0a0a0a", color: "#fff" };
 const danger = { ...pill, color: "#a4302a", borderColor: "#e5c4c1" };
 // 16px so iOS doesn't zoom the page when the field is selected.
-const gramsInput = { width: 68, border: "1.5px solid #e8e8e8", borderRadius: 8, padding: "5px 7px", fontSize: 16, fontWeight: 700, color: "#0a0a0a", background: "#fff", outline: "none", textAlign: "right", fontFamily: "inherit" };
+const gramsInput = { width: 58, border: "1.5px solid #e8e8e8", borderRadius: 8, padding: "5px 7px", fontSize: 16, fontWeight: 700, color: "#0a0a0a", background: "#fff", outline: "none", textAlign: "right", fontFamily: "inherit" };
 const r = Math.round;
 
 export function macroLine(t) {
@@ -121,26 +121,32 @@ export default function LogPage({
   // top of the view so the keyboard covers neither the name nor the
   // add-food search right below it.
   const [newMealId, setNewMealId] = useState(null);
+  // Meals start collapsed to a one-line header (name/time/macros) so five
+  // meals fit a phone screen; tap the chevron to expand foods + add/edit.
+  const [expanded, setExpanded] = useState(() => new Set());
+  const toggleExpanded = (id) => setExpanded((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const [expandedSlots, setExpandedSlots] = useState(() => new Set());
   const addAtTime = (time) => {
     const id = onAddMealAtTime(time);
     if (!id) return;
     setNewMealId(id);
+    setExpanded((prev) => new Set(prev).add(id));
     setTimeout(() => {
       document.querySelector(`[data-meal-section="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
     }, 60);
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       {onBack && (
-        <button type="button" onClick={onBack} style={{ ...dark, alignSelf: "flex-start", padding: "10px 14px", fontSize: 13 }}>
+        <button type="button" onClick={onBack} style={{ ...dark, alignSelf: "flex-start", padding: "7px 12px", fontSize: 13, minHeight: 36 }}>
           ← Back to {backLabel || "Dashboard"}
         </button>
       )}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <button type="button" style={{ ...pill, minHeight: 44, padding: "8px 12px", touchAction: "manipulation" }} aria-label="Previous day" onClick={() => onDateChange((prev) => shiftKey(prev, -1))}>‹ Prev day</button>
+        <button type="button" style={{ ...pill, minHeight: 38, padding: "6px 10px", touchAction: "manipulation" }} aria-label="Previous day" onClick={() => onDateChange((prev) => shiftKey(prev, -1))}>‹ Prev day</button>
         <div style={{ textAlign: "center", minWidth: 0 }}>
-          <div style={{ fontSize: 18, fontWeight: 900 }}>{formatKey(date, today)}</div>
+          <div style={{ fontSize: 16, fontWeight: 900, lineHeight: 1.15 }}>{formatKey(date, today)}</div>
           <div style={{ fontSize: 10, fontWeight: 700, color: "#888", visibility: saving ? "visible" : "hidden" }}>Saving…</div>
           {date !== today && (
             <button type="button" onClick={() => onDateChange(today)} style={{ background: "none", border: "none", padding: 2, fontSize: 11, fontWeight: 900, color: "#555", cursor: "pointer", fontFamily: "inherit", textDecoration: "underline" }}>
@@ -148,10 +154,10 @@ export default function LogPage({
             </button>
           )}
         </div>
-        <button type="button" style={{ ...pill, minHeight: 44, padding: "8px 12px", touchAction: "manipulation" }} aria-label="Next day" onClick={() => onDateChange((prev) => shiftKey(prev, 1))}>Next day ›</button>
+        <button type="button" style={{ ...pill, minHeight: 38, padding: "6px 10px", touchAction: "manipulation" }} aria-label="Next day" onClick={() => onDateChange((prev) => shiftKey(prev, 1))}>Next day ›</button>
       </div>
 
-      <MacroSummary title="Day nutrition" totals={totals} targets={targets} />
+      <MacroSummary compact title="Day nutrition" totals={totals} targets={targets} />
       {ready && (
         <ActionsToolbar
           meals={meals}
@@ -183,17 +189,23 @@ export default function LogPage({
           )}
           {!isPast && (
             <div>
+              <div style={{ display: "flex", gap: 6 }}>
               <button
                 onClick={onCalculateDay}
                 disabled={!daySolution}
                 style={{
-                  width: "100%", background: "#0a0a0a", color: "#fff", border: "none", borderRadius: 14,
-                  padding: "13px 20px", fontSize: 15, fontWeight: 900, cursor: "pointer", fontFamily: "inherit",
+                  flex: 1, background: "#0a0a0a", color: "#fff", border: "none", borderRadius: 12,
+                  padding: "10px 14px", fontSize: 14, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", minHeight: 42,
                   opacity: daySolution ? 1 : 0.3,
                 }}
               >
                 Calculate day{calcStale && daySolution ? " · changes pending" : ""}
               </button>
+              <button type="button" onClick={() => setCopyOpen(true)}
+                style={{ ...pill, padding: "10px 14px", fontSize: 13, minHeight: 42, borderRadius: 12 }}>
+                Copy meals…
+              </button>
+              </div>
               {!dayHasFood && (
                 <div style={{ fontSize: 11, fontWeight: 700, color: "#888", marginTop: 6, textAlign: "center" }}>
                   Add foods or Copy meals first — Calculate day only sets gram amounts for foods already on this day.
@@ -211,36 +223,44 @@ export default function LogPage({
               )}
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => setCopyOpen(true)}
-            style={{ ...pill, alignSelf: "stretch", padding: "11px 18px", fontSize: 13, minHeight: 44 }}
-          >
-            Copy meals…
-          </button>
+          {isPast && (
+            <button type="button" onClick={() => setCopyOpen(true)}
+              style={{ ...pill, alignSelf: "stretch", padding: "9px 14px", fontSize: 13, minHeight: 40 }}>
+              Copy meals…
+            </button>
+          )}
           {isPast && (
             <div style={{ fontSize: 11, fontWeight: 700, color: "#aaa", textAlign: "center" }}>
               Past day — edits here change this day only.
             </div>
           )}
 
-          <div style={{ fontSize: 11, fontWeight: 600, color: "#aaa", lineHeight: 1.5 }}>
-            Tap <b>+</b> at a time to add a meal there. Tap a meal&rsquo;s time to change it — meals re-sort by
-            time. Drag the ⠿ handle for a manual order.
-            {meals.length >= MAX_MEALS ? ` ${MAX_MEALS} meals is the max — remove one (Edit) to add another.` : ""}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, fontWeight: 600, color: "#aaa" }}>
+            <span style={{ flex: 1 }}>Tap a meal to expand. <b>+</b> adds a meal at that time.</span>
+            <button type="button" onClick={() => setExpanded(new Set(meals.map((m) => m.id)))}
+              style={{ background: "none", border: "none", padding: "4px 2px", fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit" }}>Expand all</button>
+            <button type="button" onClick={() => setExpanded(new Set())}
+              style={{ background: "none", border: "none", padding: "4px 2px", fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit" }}>Collapse all</button>
           </div>
           <div style={{ display: "flex", flexDirection: "column" }} aria-label="Day timeline">
             {buildTimeline(displaySections).map((item) => {
-              if (item.type === "slot") {
-                return (
+              if (item.type === "slots") {
+                const key = item.hours.join("-");
+                if (item.hours.length > 1 && !expandedSlots.has(key)) {
+                  return (
+                    <CollapsedSlots key={`slots-${key}`} hours={item.hours}
+                      onExpand={() => setExpandedSlots((prev) => new Set(prev).add(key))} />
+                  );
+                }
+                return item.hours.map((hour) => (
                   <TimelineSlot
-                    key={`slot-${item.hour}`}
-                    hour={item.hour}
-                    isNow={date === today && item.hour === new Date().getHours()}
+                    key={`slot-${hour}`}
+                    hour={hour}
+                    isNow={date === today && hour === new Date().getHours()}
                     disabled={meals.length >= MAX_MEALS}
-                    onAdd={() => addAtTime(`${String(item.hour).padStart(2, "0")}:00`)}
+                    onAdd={() => addAtTime(`${String(hour).padStart(2, "0")}:00`)}
                   />
-                );
+                ));
               }
               const s = item.section;
               const index = sections.findIndex((x) => x.meal.id === s.meal.id);
@@ -270,6 +290,8 @@ export default function LogPage({
                   onDeleteMeal={onDeleteMeal}
                   onSetPct={onSetPct}
                   onToggleLock={onToggleLock}
+                  expanded={expanded.has(s.meal.id) || focusMealId === s.meal.id}
+                  onToggleExpanded={() => toggleExpanded(s.meal.id)}
                   autoOpen={focusMealId === s.meal.id}
                   autoRename={newMealId === s.meal.id}
                   onAutoRenameDone={() => setNewMealId(null)}
@@ -340,10 +362,14 @@ function buildTimeline(displaySections) {
   const items = [];
   let slot = 0;
   const emitSlotsThrough = (hour) => {
+    const hours = [];
     while (slot < TIMELINE_HOURS.length && TIMELINE_HOURS[slot] <= hour) {
-      items.push({ type: "slot", hour: TIMELINE_HOURS[slot] });
+      hours.push(TIMELINE_HOURS[slot]);
       slot += 1;
     }
+    // Consecutive empty hours collapse into one slim row (tap to expand
+    // to hourly + buttons) instead of 18 rows eating the screen.
+    if (hours.length) items.push({ type: "slots", hours });
   };
   for (const section of displaySections) {
     const hour = Number(String(section.meal.time || "").slice(0, 2));
@@ -360,10 +386,10 @@ function buildTimeline(displaySections) {
 function TimelineSlot({ hour, isNow, disabled, onAdd }) {
   const label = formatTime(`${String(hour).padStart(2, "0")}:00`);
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 24 }}>
       <span
         style={{
-          width: 62, flexShrink: 0, textAlign: "right", fontSize: 11,
+          width: 54, flexShrink: 0, textAlign: "right", fontSize: 10,
           fontWeight: isNow ? 900 : 700, color: isNow ? "#0a0a0a" : "#bbb",
           whiteSpace: "nowrap",
         }}
@@ -378,7 +404,7 @@ function TimelineSlot({ hour, isNow, disabled, onAdd }) {
         aria-label={`Add meal at ${label}`}
         title={disabled ? `${MAX_MEALS} meals is the max` : `Add meal at ${label}`}
         style={{
-          width: 30, height: 30, flexShrink: 0, borderRadius: 999,
+          width: 26, height: 26, flexShrink: 0, borderRadius: 999,
           border: "1.5px solid #e8e8e8", background: "#fff", color: "#0a0a0a",
           fontSize: 17, fontWeight: 800, lineHeight: 1, cursor: "pointer",
           fontFamily: "inherit", touchAction: "manipulation",
@@ -388,6 +414,20 @@ function TimelineSlot({ hour, isNow, disabled, onAdd }) {
         +
       </button>
     </div>
+  );
+}
+
+// A run of empty hours as one slim row; tap to reveal hourly + buttons.
+function CollapsedSlots({ hours, onExpand }) {
+  const first = formatTime(`${String(hours[0]).padStart(2, "0")}:00`);
+  const last = formatTime(`${String(hours[hours.length - 1]).padStart(2, "0")}:00`);
+  return (
+    <button type="button" onClick={onExpand} aria-label={`Show add-meal times from ${first} to ${last}`}
+      style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 26, width: "100%", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }}>
+      <span style={{ width: 54, flexShrink: 0, textAlign: "right", fontSize: 10, fontWeight: 700, color: "#bbb", whiteSpace: "nowrap" }}>{first}</span>
+      <span aria-hidden="true" style={{ flex: 1, borderTop: "1px dashed #e8e8e8" }} />
+      <span style={{ fontSize: 10, fontWeight: 800, color: "#bbb", whiteSpace: "nowrap" }}>+ add meal · {first}–{last} ▾</span>
+    </button>
   );
 }
 
@@ -406,7 +446,7 @@ function TimingToggle({ carbTiming, onCarbTimingChange, trainingInfo }) {
       ? `Training ~${formatTime(trainingInfo.time)}${trainingInfo.pre && trainingInfo.post ? ` (between ${trainingInfo.pre.name} and ${trainingInfo.post.name})` : trainingInfo.pre ? ` (after ${trainingInfo.pre.name})` : ` (before ${trainingInfo.post.name})`}`
       : `Training ${formatTime(trainingInfo.time)} (from Settings — add Pre/Post Workout meals to set it from them)`;
   return (
-    <section style={{ ...card, padding: "10px 12px" }} aria-label="Carb and fat timing">
+    <section style={{ ...card, padding: "6px 10px" }} aria-label="Carb and fat timing">
       <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
         <span style={{ fontSize: 12, fontWeight: 900, marginRight: 2 }}>Carb timing</span>
         {options.map(([key, label]) => (
@@ -415,18 +455,13 @@ function TimingToggle({ carbTiming, onCarbTimingChange, trainingInfo }) {
             type="button"
             aria-pressed={carbTiming === key}
             onClick={() => onCarbTimingChange(key)}
-            style={{ ...(carbTiming === key ? dark : pill), minHeight: 40 }}
+            style={{ ...(carbTiming === key ? dark : pill), minHeight: 34 }}
           >
             {label}
           </button>
         ))}
       </div>
-      <div style={{ fontSize: 11, fontWeight: 600, color: "#888", lineHeight: 1.5, marginTop: 6 }}>
-        {carbTiming === "shift"
-          ? "Carbs shift toward meals closest to training; fat shifts away. Calories and protein per meal don't change."
-          : "Carbs and fat split evenly across meals by each meal's share of the day."}
-        {trainingText ? ` ${trainingText}.` : ""}
-      </div>
+      {trainingText && <span style={{ fontSize: 10, fontWeight: 600, color: "#999", marginLeft: 2 }}>{trainingText}</span>}
     </section>
   );
 }
@@ -672,9 +707,9 @@ function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, on
 
   const modes = [["search", "Search"], ["barcode", "Barcode"], ["custom", "Custom"], ["quick", "Quick add"], ["recipes", "Recipes"]];
   return (
-    <section style={{ ...card, padding: "10px 12px" }} aria-label="Add food actions">
-      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12, fontWeight: 900 }}>Add to</span>
+    <section style={{ ...card, padding: "6px 10px" }} aria-label="Add food actions">
+      <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "nowrap", overflowX: "auto", paddingBottom: 2 }}>
+        <span style={{ fontSize: 12, fontWeight: 900, flexShrink: 0 }}>Add to</span>
         <select value={meal.id} aria-label="Meal to add food to" onChange={(e) => setMealId(e.target.value)}
           style={{ border: "1.5px solid #e8e8e8", borderRadius: 10, padding: "8px 10px", fontSize: 16, fontWeight: 800, background: "#fff", fontFamily: "inherit" }}>
           {meals.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
@@ -767,10 +802,10 @@ function MealMacroChips({ totals }) {
     ["Fiber", totals.fi, "#8B5CF6"],
   ];
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 7 }}>
-      <span style={{ fontSize: 11, fontWeight: 900, background: "#0a0a0a", color: "#fff", borderRadius: 999, padding: "4px 8px" }}>{r(totals.kcal)} cal</span>
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+      <span style={{ fontSize: 10, fontWeight: 900, background: "#0a0a0a", color: "#fff", borderRadius: 999, padding: "2px 7px" }}>{r(totals.kcal)} cal</span>
       {chips.map(([name, value, color]) => (
-        <span key={name} style={{ fontSize: 11, fontWeight: 800, background: "#fafafa", border: "1px solid #eee", borderRadius: 999, padding: "4px 8px" }}>
+        <span key={name} style={{ fontSize: 10, fontWeight: 800, background: "#fafafa", border: "1px solid #eee", borderRadius: 999, padding: "2px 7px" }}>
           <span style={{ color }}>{name}</span> {r(value)}g
         </span>
       ))}
@@ -873,7 +908,7 @@ function InlineTime({ meal, onMealPatch }) {
 function MealSection({
   section, meals, allFoods, foodLookup, customFoods, onAddCustomFood,
   onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem,
-  onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen, autoRename, onAutoRenameDone,
+  onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen, autoRename, onAutoRenameDone, expanded, onToggleExpanded,
   index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow,
 }) {
   const { meal, entry } = section;
@@ -912,14 +947,14 @@ function MealSection({
       ref={sectionRef}
       data-meal-section={meal.id}
       style={{
-        ...card, display: "flex", gap: 10, margin: "5px 0", scrollMarginTop: 12,
+        ...card, display: "flex", gap: 8, margin: "3px 0", scrollMarginTop: 12,
         ...(dragging ? { opacity: 0.85, boxShadow: "0 10px 28px rgba(0,0,0,0.18)", borderColor: "#0a0a0a", position: "relative", zIndex: 2 } : {}),
       }}
     >
       {/* Calendar-style time rail: drag handle, tap-to-change time, and
           up/down arrows as the no-drag fallback. The line runs the full
           height of the meal like a timeline slot. */}
-      <div style={{ width: 62, flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", borderRight: "2px solid #f0f0f0", paddingRight: 8, boxSizing: "border-box" }}>
+      <div style={{ width: 52, flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", borderRight: "2px solid #f0f0f0", paddingRight: 6, boxSizing: "border-box" }}>
         <button
           type="button"
           aria-label={`Drag to reorder ${meal.name}`}
@@ -928,35 +963,44 @@ function MealSection({
           onPointerMove={onDragMove}
           onPointerUp={() => onDragEnd(true)}
           onPointerCancel={() => onDragEnd(false)}
-          style={{ ...railBtn, fontSize: 18, cursor: "grab", touchAction: "none", minHeight: 36, color: dragging ? "#0a0a0a" : "#bbb" }}
+          style={{ ...railBtn, fontSize: 16, cursor: "grab", touchAction: "none", minHeight: 30, color: dragging ? "#0a0a0a" : "#bbb" }}
         >
           ⠿
         </button>
         <InlineTime meal={meal} onMealPatch={onMealPatch} />
-        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: "#0a0a0a", margin: "6px 0" }} />
-        <button type="button" aria-label={`Move ${meal.name} up`} disabled={isFirst}
-          onClick={() => onMoveByArrow(index, -1)} style={{ ...railBtn, opacity: isFirst ? 0.25 : 1 }}>
-          ↑
-        </button>
-        <button type="button" aria-label={`Move ${meal.name} down`} disabled={isLast}
-          onClick={() => onMoveByArrow(index, 1)} style={{ ...railBtn, opacity: isLast ? 0.25 : 1 }}>
-          ↓
-        </button>
+        {expanded && (
+          <>
+            <button type="button" aria-label={`Move ${meal.name} up`} disabled={isFirst}
+              onClick={() => onMoveByArrow(index, -1)} style={{ ...railBtn, opacity: isFirst ? 0.25 : 1 }}>
+              ↑
+            </button>
+            <button type="button" aria-label={`Move ${meal.name} down`} disabled={isLast}
+              onClick={() => onMoveByArrow(index, 1)} style={{ ...railBtn, opacity: isLast ? 0.25 : 1 }}>
+              ↓
+            </button>
+          </>
+        )}
       </div>
 
       <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <InlineName meal={meal} onMealPatch={onMealPatch} autoRename={autoRename} onAutoRenameDone={onAutoRenameDone} />
-          <div style={{ fontSize: 11, fontWeight: 600, color: "#888" }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: "#888", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {items.length ? macroLine(sumItems(items)) : "Nothing logged yet"}
+            {!expanded && items.length > 0 ? ` · ${items.map((i) => i.name).join(", ")}` : ""}
           </div>
-          {items.length > 0 && <MealMacroChips totals={sumItems(items)} />}
         </div>
-        <button style={editing ? dark : pill} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit"}</button>
+        {expanded && <button style={editing ? dark : pill} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit"}</button>}
+        <button type="button" aria-expanded={!!expanded} aria-label={`${expanded ? "Collapse" : "Expand"} ${meal.name}`}
+          onClick={onToggleExpanded}
+          style={{ background: "none", border: "none", fontSize: 16, fontWeight: 900, color: "#888", cursor: "pointer", fontFamily: "inherit", minWidth: 36, minHeight: 40, padding: 0, touchAction: "manipulation" }}>
+          {expanded ? "▾" : "▸"}
+        </button>
       </div>
 
-      <div style={{ marginTop: items.length ? 6 : 0 }}>
+      {expanded && (<>
+      <div style={{ marginTop: items.length ? 4 : 0 }}>
         {items.map((item) => (
           <FoodRow key={item.id} item={item} onGrams={(g) => setItemGrams(item, g)} onRemove={() => removeItem(item)} />
         ))}
@@ -989,6 +1033,7 @@ function MealSection({
           }}
         />
       )}
+      </>)}
       </div>
     </section>
   );
@@ -1010,7 +1055,6 @@ function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDe
         <div style={{ flex: 1, minWidth: 0 }}>
           <span style={{ fontSize: 15, fontWeight: 900 }}>{entry.name}</span>
           <div style={{ fontSize: 11, fontWeight: 600, color: "#888" }}>{macroLine(sumItems(entry.items))}</div>
-          <MealMacroChips totals={sumItems(entry.items)} />
         </div>
         {confirming ? (
           <>
@@ -1021,7 +1065,7 @@ function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDe
           <button style={pill} onClick={() => setConfirming(true)}>Delete</button>
         )}
       </div>
-      <div style={{ marginTop: 6 }}>
+      <div style={{ marginTop: 4 }}>
         {entry.items.map((item) => (
           <FoodRow
             key={item.id}
@@ -1047,7 +1091,7 @@ function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDe
 function FoodRow({ item, onGrams, onRemove }) {
   const t = sumItems([item]);
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 0", borderTop: "1px solid #f5f5f5" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "3px 0", borderTop: "1px solid #f5f5f5" }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}</div>
         <div style={{ fontSize: 10, fontWeight: 600, color: "#aaa" }}>{macroLine(t)}</div>
@@ -1058,7 +1102,7 @@ function FoodRow({ item, onGrams, onRemove }) {
         aria-label={`Remove ${item.name} from this day`}
         title="Remove from this day"
         onClick={onRemove}
-        style={{ background: "none", border: "1.5px solid #f0d9d7", borderRadius: 8, color: "#a4302a", fontSize: 14, fontWeight: 800, minWidth: 36, minHeight: 36, touchAction: "manipulation", cursor: "pointer", fontFamily: "inherit" }}
+        style={{ background: "none", border: "1.5px solid #f0d9d7", borderRadius: 8, color: "#a4302a", fontSize: 14, fontWeight: 800, minWidth: 34, minHeight: 34, touchAction: "manipulation", cursor: "pointer", fontFamily: "inherit" }}
       >
         ×
       </button>
@@ -1085,7 +1129,7 @@ function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood,
     setRound((n) => n + 1);
   };
   return (
-    <div style={{ marginTop: 8 }}>
+    <div style={{ marginTop: 5 }}>
       <ExtraFoodSearch
         key={round}
         localList={allFoods}

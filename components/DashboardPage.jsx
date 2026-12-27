@@ -9,6 +9,7 @@ import WeightCard from "./WeightCard";
 import HistoryPage from "./HistoryPage";
 import AveragesCard from "./AveragesCard";
 import DailyCard from "./DailyCard";
+import PhaseCountdown from "./PhaseCountdown";
 
 const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 14, padding: 14 };
 const label = { fontSize: 10, fontWeight: 800, color: "#bbb", letterSpacing: "0.1em", textTransform: "uppercase" };
@@ -20,6 +21,13 @@ export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, d
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <MacroSummary title="Today · nutrition targets" totals={dayTotals(days[today])} targets={targets} />
+      {phase ? (
+        <PhaseCountdown phase={phase} weights={weights} today={today} />
+      ) : (
+        <button onClick={onSetTargets} style={{ ...card, fontSize: 13, fontWeight: 800, cursor: "pointer", color: "#0a0a0a", textAlign: "left" }}>
+          No phase set yet — add a start date, goal and rate in Settings to see your countdown →
+        </button>
+      )}
       <WeekTargets days={days} today={today} targets={targets} onOpenDay={onOpenDay} />
       <FocusEnergyHabits days={days} weights={weights} steps={steps} today={today} targets={targets} maintenance={maintenance} onOpenDay={onOpenDay} />
       {!(targets.calories > 0) && (

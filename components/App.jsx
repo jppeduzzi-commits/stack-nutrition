@@ -51,6 +51,7 @@ const cleanPhase = (p) =>
         startDate: /^\d{4}-\d{2}-\d{2}$/.test(p.startDate || "") ? p.startDate : "",
         startWeight: nonNeg(p.startWeight), goalWeight: nonNeg(p.goalWeight),
         targetRate: nonNeg(p.targetRate), type: ["gain", "maintain"].includes(p.type) ? p.type : "cut",
+        programStyle: ["collaborative", "manual"].includes(p.programStyle) ? p.programStyle : "coached",
       }
     : null;
 const cleanFood = (f) =>

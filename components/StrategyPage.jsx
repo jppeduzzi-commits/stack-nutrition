@@ -4,6 +4,7 @@ import { useState } from "react";
 import { MAX_MEALS, MEAL_NAMES, pctSum } from "@/lib/meals";
 import MacroBadge from "./MacroBadge";
 import TargetCalculator from "./TargetCalculator";
+import PhaseCountdown from "./PhaseCountdown";
 import { calculateTargets } from "@/lib/solver";
 import { averagesSummary } from "@/lib/averages";
 import { shiftKey } from "@/lib/log";
@@ -257,6 +258,9 @@ function CheckInPanel({ phase, days, weights, steps, today, targets, maintenance
         <div style={{ fontSize: 11, fontWeight: 800, color: due ? "#047857" : "#999" }}>
           {nextCheckIn ? (due ? "Check-in available" : `Next check-in ${nextCheckIn}`) : "Set a phase start to begin check-ins"}
         </div>
+      </div>
+      <div style={{ marginTop: 12 }}>
+        <PhaseCountdown phase={phase} weights={weights} today={today} bare />
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8, marginTop: 12 }}>
         <div style={{ background: "#fafafa", border: "1px solid #eee", borderRadius: 12, padding: 12 }}>

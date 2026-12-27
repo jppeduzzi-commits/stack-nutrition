@@ -691,7 +691,11 @@ function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, on
       )}
       {mode === "barcode" && (
         <div style={{ marginTop: 10 }}>
-          <BarcodeLookup onFood={(f) => { onAddCustomFood(f); addPicked({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null }); setMode(null); }} />
+          <BarcodeLookup
+            mealName={meal.name}
+            onUseCustomFood={() => setMode("custom")}
+            onFood={(f) => { onAddCustomFood(f); addPicked({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null }); setMode(null); }}
+          />
         </div>
       )}
       {mode === "custom" && (
@@ -1068,6 +1072,14 @@ function FoodRow({ item, onGrams, onRemove }) {
 function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood, onDeleteCustomFood, onPick }) {
   const [round, setRound] = useState(0);
   const [customOpen, setCustomOpen] = useState(false);
+  const customFormRef = useRef(null);
+  const focusCustomForm = () => {
+    setCustomOpen(true);
+    setTimeout(() => {
+      customFormRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+      customFormRef.current?.querySelector("input")?.focus({ preventScroll: true });
+    }, 60);
+  };
   const pick = (picked) => {
     onPick(picked);
     setRound((n) => n + 1);
@@ -1093,16 +1105,22 @@ function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood,
       </div>
       {customOpen && (
         <div>
-          <BarcodeLookup onFood={(f) => {
-            onAddCustomFood(f);
-            pick({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null });
-            setCustomOpen(false);
-          }} />
+          <BarcodeLookup
+            mealName={mealName}
+            onUseCustomFood={focusCustomForm}
+            onFood={(f) => {
+              onAddCustomFood(f);
+              pick({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros, servingSizeG: f.serving || null });
+              setCustomOpen(false);
+            }}
+          />
+          <div ref={customFormRef} style={{ scrollMarginTop: 80 }}>
           <CustomFoodForm onAdd={(f) => {
             onAddCustomFood(f);
             pick({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, servingSizeG: null });
             setCustomOpen(false);
           }} />
+          </div>
           {customFoods.length > 0 && (
             <div style={{ marginTop: 10, borderTop: "1px solid #f0f0f0", paddingTop: 8 }}>
               <div style={{ fontSize: 10, fontWeight: 800, color: "#bbb", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6 }}>

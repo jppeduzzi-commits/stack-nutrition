@@ -85,20 +85,24 @@ export default function App() {
     let stale = false;
     (async () => {
       try {
+        // Steps/photos are newer subcollections: if Firestore rules haven't
+        // been updated to allow them yet, that must not block loading the
+        // whole log. Core data still throws; optional data defaults empty.
+        const optional = (p) => p.catch((e) => { console.error(e); return {}; });
         const [doc, savedMeals, recent, savedWeights, savedSteps, savedPhotos] = await Promise.all([
           fbLoadPerson(personId), fbLoadMeals(personId), fbLoadRecentDays(personId), fbLoadWeights(personId),
-          fbLoadSteps(personId), fbLoadPhotos(personId),
+          optional(fbLoadSteps(personId)), optional(fbLoadPhotos(personId)),
         ]);
         if (stale) return;
-        if (doc?.inputs) setInputs(doc.inputs);
-        if (doc?.targets) setTargets(doc.targets);
+        if (doc?.inputs) setInputs({ ...DEFAULT_INPUTS, ...doc.inputs });
+        if (doc?.targets) setTargets({ ...DEFAULT_TARGETS, ...doc.targets });
         if (doc?.trainingTime) setTrainingTime(doc.trainingTime);
         if (doc?.carbTiming) setCarbTiming(doc.carbTiming);
         if (doc?.phase) setPhase(doc.phase);
         if (doc?.autoLog != null) setAutoLog(doc.autoLog);
         setAutoLogSince(doc?.autoLogSince || doc?.phase?.startDate || dateKey());
-        if (doc?.customFoods) setCustomFoods(doc.customFoods);
-        if (doc?.savedMeals) setSavedMeals(doc.savedMeals);
+        if (Array.isArray(doc?.customFoods)) setCustomFoods(doc.customFoods);
+        if (Array.isArray(doc?.savedMeals)) setSavedMeals(doc.savedMeals);
         setWeights(savedWeights);
         setSteps(savedSteps);
         setPhotos(savedPhotos);

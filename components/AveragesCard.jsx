@@ -30,7 +30,26 @@ export default function AveragesCard({ days, weights, steps, phase, today, maint
   const p = s.phase;
   return (
     <section style={card}>
-      <div style={{ ...label, marginBottom: 4 }}>Averages</div>
+      <div style={{ ...label, marginBottom: 4 }}>Expenditure, goal & averages</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8, margin: "10px 0 4px" }}>
+        <div style={{ background: "#fafafa", border: "1px solid #eee", borderRadius: 12, padding: 12 }}>
+          <div style={label}>Est. expenditure</div>
+          <div style={{ fontSize: 24, fontWeight: 900, marginTop: 4 }}>
+            {s.adaptive ? `${r(s.adaptive.tdee).toLocaleString()}` : maintenance > 0 ? `${r(maintenance).toLocaleString()}` : "—"}
+            <span style={{ fontSize: 12, color: "#888", fontWeight: 800 }}> cal/day</span>
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#888", marginTop: 2 }}>{s.adaptive ? "Adaptive from intake + weight trend" : "Calculated estimate for now"}</div>
+        </div>
+        <div style={{ background: "#fafafa", border: "1px solid #eee", borderRadius: 12, padding: 12 }}>
+          <div style={label}>Goal progress</div>
+          <div style={{ fontSize: 24, fontWeight: 900, marginTop: 4 }}>
+            {p && p.toGoal !== null && p.goal > 0 ? (p.toGoal > 0.05 ? `${fmtLb(p.toGoal)} lb` : "Reached") : s.weightAvg !== null ? `${fmtLb(s.weightAvg)} lb` : "—"}
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#888", marginTop: 2 }}>
+            {p && p.toGoal !== null && p.goal > 0 ? `to ${fmtLb(p.goal)} lb goal${p.weeksLeft ? ` · ~${Math.ceil(p.weeksLeft)} wks` : ""}` : "7-day average weight"}
+          </div>
+        </div>
+      </div>
       <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", marginBottom: 6 }}>
         Last 7 days · phase to date (from {formatKey(s.phaseFrom, today)})
       </div>

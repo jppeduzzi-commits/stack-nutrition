@@ -37,6 +37,7 @@ export default function WeightCard({ weights, today, onSave, onDelete }) {
           <span style={{ fontSize: 24, fontWeight: 900 }}>{fmtLb(avg)}</span>
           <span style={{ fontSize: 13, fontWeight: 700, color: "#888" }}> lb · 7-day average</span>
           {change !== null && <div style={{ fontSize: 12, fontWeight: 700, color: "#888", marginTop: 2 }}>{fmtChange(change)} from the week before</div>}
+          <WeightSparkline weights={weights} today={today} />
         </div>
       )}
       <form noValidate onSubmit={submit} style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -68,5 +69,32 @@ export default function WeightCard({ weights, today, onSave, onDelete }) {
         </div>
       )}
     </section>
+  );
+}
+
+function WeightSparkline({ weights, today }) {
+  const points = Object.entries(weights || {})
+    .filter(([d, v]) => d <= today && Number(v) > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-28);
+  if (points.length < 2) return null;
+  const vals = points.map(([, v]) => Number(v));
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = Math.max(1, max - min);
+  const coords = points.map(([, v], i) => {
+    const x = points.length === 1 ? 50 : (i / (points.length - 1)) * 100;
+    const y = 34 - ((Number(v) - min) / span) * 28;
+    return `${x},${y}`;
+  }).join(" ");
+  return (
+    <div style={{ marginTop: 10 }}>
+      <svg viewBox="0 0 100 38" preserveAspectRatio="none" role="img" aria-label="Weight trend" style={{ width: "100%", height: 44, display: "block", background: "#fafafa", border: "1px solid #eee", borderRadius: 10 }}>
+        <polyline points={coords} fill="none" stroke="#0a0a0a" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, fontWeight: 700, color: "#aaa", marginTop: 4 }}>
+        <span>{formatKey(points[0][0], today)}</span><span>Weight trend</span><span>{formatKey(points[points.length - 1][0], today)}</span>
+      </div>
+    </div>
   );
 }

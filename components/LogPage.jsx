@@ -5,6 +5,7 @@ import { formatTime, MAX_MEALS, MEAL_NAMES, pctSum } from "@/lib/meals";
 import BarcodeLookup from "./BarcodeLookup";
 import { dayEntries, formatKey, itemsFromMeal, makeItem, newId, shiftKey, sumItems } from "@/lib/log";
 import ExtraFoodSearch from "./ExtraFoodSearch";
+import MacroSummary from "./MacroSummary";
 
 // One sheet, MacroFactor-style: compact day totals, one Calculate day
 // button, then each meal once with its foods inline. There is no separate
@@ -14,7 +15,7 @@ import ExtraFoodSearch from "./ExtraFoodSearch";
 // grams); on a past day, or a day already edited by hand, added foods go
 // to that day only so history is never rewritten.
 
-const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 14, padding: "12px 14px" };
+const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 16, padding: "14px", boxShadow: "0 1px 3px rgba(0,0,0,0.04)" };
 const pill = { border: "1.5px solid #e8e8e8", background: "#fff", borderRadius: 16, padding: "6px 12px", fontSize: 12, fontWeight: 800, color: "#0a0a0a", cursor: "pointer", flexShrink: 0, fontFamily: "inherit" };
 const dark = { ...pill, background: "#0a0a0a", borderColor: "#0a0a0a", color: "#fff" };
 const danger = { ...pill, color: "#a4302a", borderColor: "#e5c4c1" };
@@ -30,7 +31,7 @@ export default function LogPage({
   date, today, onDateChange, day, ready, dayError, onRetryDay, targets, meals, daySolution,
   foodLookup, allFoods, saving, calcStale, onCalculateDay, onSaveEntry, onDeleteEntry,
   onRemoveEntryItem, onSkipMeal, onRestoreMeal, onMealPatch, onAddMeal, onDeleteMeal,
-  onSetPct, onToggleLock, onSortMeals, customFoods, onAddCustomFood, onDeleteCustomFood, focusMealId,
+  onSetPct, onToggleLock, onSortMeals, customFoods, onAddCustomFood, onDeleteCustomFood, focusMealId, onBack, backLabel,
 }) {
   const entries = dayEntries(day);
   const skipped = day?.planSkipped || {};
@@ -65,16 +66,26 @@ export default function LogPage({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <button type="button" style={{ ...pill, minWidth: 48, minHeight: 44, fontSize: 18, touchAction: "manipulation" }} aria-label="Previous day" onClick={() => onDateChange((prev) => shiftKey(prev, -1))}>‹</button>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 17, fontWeight: 900 }}>{formatKey(date, today)}</div>
+      {onBack && (
+        <button type="button" onClick={onBack} style={{ ...dark, alignSelf: "flex-start", padding: "10px 14px", fontSize: 13 }}>
+          ← Back to {backLabel || "Dashboard"}
+        </button>
+      )}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <button type="button" style={{ ...pill, minHeight: 44, padding: "8px 12px", touchAction: "manipulation" }} aria-label="Previous day" onClick={() => onDateChange((prev) => shiftKey(prev, -1))}>‹ Prev day</button>
+        <div style={{ textAlign: "center", minWidth: 0 }}>
+          <div style={{ fontSize: 18, fontWeight: 900 }}>{formatKey(date, today)}</div>
           <div style={{ fontSize: 10, fontWeight: 700, color: "#888", visibility: saving ? "visible" : "hidden" }}>Saving…</div>
+          {date !== today && (
+            <button type="button" onClick={() => onDateChange(today)} style={{ background: "none", border: "none", padding: 2, fontSize: 11, fontWeight: 900, color: "#555", cursor: "pointer", fontFamily: "inherit", textDecoration: "underline" }}>
+              Jump to today
+            </button>
+          )}
         </div>
-        <button type="button" style={{ ...pill, minWidth: 48, minHeight: 44, fontSize: 18, touchAction: "manipulation" }} aria-label="Next day" onClick={() => onDateChange((prev) => shiftKey(prev, 1))}>›</button>
+        <button type="button" style={{ ...pill, minHeight: 44, padding: "8px 12px", touchAction: "manipulation" }} aria-label="Next day" onClick={() => onDateChange((prev) => shiftKey(prev, 1))}>Next day ›</button>
       </div>
 
-      <CompactTotals totals={totals} targets={targets} planned={isFuture} />
+      <MacroSummary title={isFuture ? "Planned nutrition" : "Day nutrition"} totals={totals} targets={targets} planned={isFuture} />
 
       {!ready ? (
         dayError ? (
@@ -178,28 +189,22 @@ export default function LogPage({
   );
 }
 
-// Small day header: totals vs target in two lines, no big card.
-function CompactTotals({ totals, targets, planned }) {
-  const cal = Math.max(0, Number(targets.calories) || 0);
-  const left = r(cal) - r(totals.kcal);
-  const part = (label, eaten, goal) => `${label} ${r(eaten)}/${r(goal)}g`;
+function MealMacroChips({ totals }) {
+  const chips = [
+    ["Protein", totals.p, "#3B82F6"],
+    ["Carbs", totals.c, "#F59E0B"],
+    ["Fat", totals.f, "#10B981"],
+    ["Fiber", totals.fi, "#8B5CF6"],
+  ];
   return (
-    <section style={{ ...card, padding: "10px 14px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-        <div style={{ fontSize: 19, fontWeight: 900 }}>
-          {r(totals.kcal)}<span style={{ fontSize: 12, color: "#888", fontWeight: 700 }}> / {r(cal)} cal{planned ? " planned" : ""}</span>
-        </div>
-        {cal > 0 && <div style={{ fontSize: 12, fontWeight: 800 }}>{left >= 0 ? `${left} left` : `${-left} over`}</div>}
-      </div>
-      <div style={{ fontSize: 12, fontWeight: 700, color: "#666", marginTop: 2 }}>
-        {part("Protein", totals.p, targets.proteinG)} · {part("Carbs", totals.c, targets.carbG)} · {part("Fat", totals.f, targets.fatG)} · {part("Fiber", totals.fi, targets.fiberG)}
-      </div>
-      {cal > 0 && (
-        <div style={{ height: 5, background: "#f0f0f0", borderRadius: 3, overflow: "hidden", marginTop: 8 }}>
-          <div style={{ height: "100%", width: `${Math.min(100, Math.max(0, (totals.kcal / cal) * 100))}%`, background: totals.kcal > cal ? "#E4574C" : "#0a0a0a" }} />
-        </div>
-      )}
-    </section>
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 7 }}>
+      <span style={{ fontSize: 11, fontWeight: 900, background: "#0a0a0a", color: "#fff", borderRadius: 999, padding: "4px 8px" }}>{r(totals.kcal)} cal</span>
+      {chips.map(([name, value, color]) => (
+        <span key={name} style={{ fontSize: 11, fontWeight: 800, background: "#fafafa", border: "1px solid #eee", borderRadius: 999, padding: "4px 8px" }}>
+          <span style={{ color }}>{name}</span> {r(value)}g
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -295,6 +300,7 @@ function MealSection({
           <div style={{ fontSize: 11, fontWeight: 600, color: "#888" }}>
             {skipped ? "Removed from this day" : items.length ? macroLine(sumItems(items)) : "No foods yet"}
           </div>
+          {!skipped && items.length > 0 && <MealMacroChips totals={sumItems(items)} />}
         </div>
         <button style={editing ? dark : pill} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit"}</button>
       </div>
@@ -365,6 +371,7 @@ function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDe
           <span style={{ fontSize: 15, fontWeight: 900 }}>{entry.name}</span>
           {entry.plan && <span style={{ fontSize: 9, fontWeight: 800, color: entry.edited ? "#F59E0B" : "#10B981", marginLeft: 6 }}>{entry.edited ? "PLAN · EDITED" : "PLAN"}</span>}
           <div style={{ fontSize: 11, fontWeight: 600, color: "#888" }}>{macroLine(sumItems(entry.items))}</div>
+          <MealMacroChips totals={sumItems(entry.items)} />
         </div>
         {confirming ? (
           <>

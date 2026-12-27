@@ -117,6 +117,7 @@ export default function App() {
   const [date, setDate] = useState(() => dateKey());
   const [focusMealId, setFocusMealId] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
+  const [logReturn, setLogReturn] = useState(null); // { tab, label } when Food Log was opened from elsewhere
   const [calcKey, setCalcKey] = useState(null); // foods+targets hash at last Calculate day
   const [lastDeleted, setLastDeleted] = useState(null); // undoSnapshot: exact prior entry state (beforeEntry null = preview)
   const saveTimer = useRef(null);
@@ -627,6 +628,7 @@ export default function App() {
   };
   const openMeal = (id) => {
     setFocusMealId(id);
+    setLogReturn({ tab: "strategy", label: "Settings" });
     setActiveTab("log");
   };
   const calculateDay = () => {
@@ -681,6 +683,8 @@ export default function App() {
 
   const openDay = (d) => {
     setDate(d);
+    setFocusMealId(null);
+    setLogReturn({ tab: "dashboard", label: "Dashboard" });
     setActiveTab("log");
   };
 
@@ -774,6 +778,8 @@ export default function App() {
               daySolution={daySolution}
               calcStale={calcStale}
               focusMealId={focusMealId}
+              backLabel={logReturn?.label}
+              onBack={logReturn ? () => { const tab = logReturn.tab; setLogReturn(null); setFocusMealId(null); setActiveTab(tab); } : null}
               onMealPatch={updateMeal}
               onAddMeal={() => applyMeals(addMeal(meals))}
               onDeleteMeal={deleteMeal}
@@ -838,7 +844,7 @@ export default function App() {
 
       <TabBar
         active={activeTab}
-        onChange={(t) => { if (t === "log") setFocusMealId(null); setActiveTab(t); }}
+        onChange={(t) => { setLogReturn(null); if (t === "log") setFocusMealId(null); setActiveTab(t); }}
         tabs={[
           { key: "dashboard", label: "Dashboard" },
           { key: "log", label: "Food Log" },

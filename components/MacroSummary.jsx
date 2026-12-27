@@ -8,21 +8,65 @@ const ROWS = [
   ["fiber", "Fiber", "fi", "fiberG"],
 ];
 
-// Eaten vs. target, shared by the dashboard and the food log.
-export default function MacroSummary({ totals, targets }) {
+const remainingText = (diff, unit) =>
+  diff >= 0 ? `${diff.toLocaleString()} ${unit} remaining` : `${Math.abs(diff).toLocaleString()} ${unit} over target`;
+
+// Readable nutrition banner shared by Dashboard and Food Log. Every
+// remaining/over number is labeled with what it refers to -- never a bare
+// "8 over".
+export default function MacroSummary({ totals, targets, planned = false, title = null }) {
   const cal = Math.max(0, Number(targets.calories) || 0);
   const kcal = Math.max(0, Number(totals.kcal) || 0);
   const left = r(cal) - r(kcal);
+  const pct = cal > 0 ? Math.min(100, Math.max(0, (kcal / cal) * 100)) : 0;
   return (
-    <section style={{ background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 14, padding: 14 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12 }}>
-        <div style={{ fontSize: 24, fontWeight: 900 }}>
-          {r(kcal)}<span style={{ fontSize: 13, color: "#888", fontWeight: 700 }}> / {r(cal)} cal</span>
+    <section aria-label={title || "Nutrition totals"} style={{ background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 16, padding: 16, boxShadow: "0 1px 3px rgba(0,0,0,0.04)" }}>
+      {title && (
+        <div style={{ fontSize: 10, fontWeight: 800, color: "#999", letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 8 }}>{title}</div>
+      )}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <div style={{ fontSize: 12, fontWeight: 800, color: "#888" }}>{planned ? "Calories planned" : "Calories eaten"}</div>
+          <div style={{ fontSize: 34, lineHeight: 1.05, fontWeight: 900, letterSpacing: "-0.02em" }}>
+            {r(kcal).toLocaleString()}
+            <span style={{ fontSize: 15, color: "#888", fontWeight: 800 }}> / {r(cal).toLocaleString()} cal target</span>
+          </div>
         </div>
-        {cal > 0 && <div style={{ fontSize: 13, fontWeight: 800 }}>{left >= 0 ? `${left} left` : `${-left} over`}</div>}
+        {cal > 0 && (
+          <div style={{ fontSize: 14, fontWeight: 900, padding: "8px 12px", borderRadius: 999, background: left >= 0 ? "#ecfdf5" : "#fff1f0", color: left >= 0 ? "#047857" : "#b42318" }}>
+            {remainingText(left, "cal")}
+          </div>
+        )}
+      </div>
+      {cal > 0 && (
+        <div aria-hidden="true" style={{ height: 9, background: "#f0f0f0", borderRadius: 999, overflow: "hidden", marginTop: 12 }}>
+          <div style={{ height: "100%", width: `${pct}%`, background: kcal > cal ? "#E4574C" : "#0a0a0a", borderRadius: 999 }} />
+        </div>
+      )}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(132px, 1fr))", gap: 8, marginTop: 12 }}>
+        {ROWS.map(([macro, name, k, tk]) => {
+          const goal = Math.max(0, Number(targets[tk]) || 0);
+          const eaten = Math.max(0, Number(totals[k]) || 0);
+          const diff = r(goal) - r(eaten);
+          const width = goal > 0 ? Math.min(100, Math.max(0, (eaten / goal) * 100)) : 0;
+          return (
+            <div key={macro} style={{ background: "#fafafa", border: "1px solid #eee", borderRadius: 12, padding: "10px 11px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "baseline" }}>
+                <span style={{ fontSize: 13, fontWeight: 900, color: MACRO_COLORS[macro] }}>{name}</span>
+                <span style={{ fontSize: 13, fontWeight: 900 }}>{r(eaten)}<span style={{ color: "#888", fontWeight: 700 }}> / {r(goal)}g</span></span>
+              </div>
+              <div aria-hidden="true" style={{ height: 6, background: "#ececec", borderRadius: 999, overflow: "hidden", margin: "8px 0 6px" }}>
+                <div style={{ height: "100%", width: `${width}%`, background: MACRO_COLORS[macro] }} />
+              </div>
+              <div style={{ fontSize: 11, fontWeight: 800, color: diff >= 0 ? "#666" : "#b42318" }}>
+                {goal > 0 ? remainingText(diff, "g") : "No target set"}
+              </div>
+            </div>
+          );
+        })}
       </div>
       {totals.micros && (totals.micros.na > 0 || totals.micros.k > 0) && (
-        <div style={{ fontSize: 11, fontWeight: 600, color: "#888", marginBottom: 4, lineHeight: 1.5 }}>
+        <div style={{ fontSize: 11, fontWeight: 600, color: "#888", marginTop: 10, lineHeight: 1.5 }}>
           Micros (partial data): sodium {Math.round(totals.micros.na)}mg · potassium {Math.round(totals.micros.k)}mg ·
           calcium {Math.round(totals.micros.ca)}mg ({Math.round((totals.micros.ca / 1000) * 100)}% DV) ·
           iron {totals.micros.fe.toFixed(1)}mg ({Math.round((totals.micros.fe / 18) * 100)}% DV) ·
@@ -30,22 +74,6 @@ export default function MacroSummary({ totals, targets }) {
           vit D {totals.micros.vd.toFixed(1)}mcg ({Math.round((totals.micros.vd / 20) * 100)}% DV)
         </div>
       )}
-      {ROWS.map(([macro, name, k, tk]) => {
-        const goal = Math.max(0, Number(targets[tk]) || 0);
-        const eaten = Math.max(0, Number(totals[k]) || 0);
-        const diff = r(goal) - r(eaten);
-        return (
-          <div key={macro} style={{ marginTop: 8 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 700, marginBottom: 3 }}>
-              <span style={{ color: MACRO_COLORS[macro] }}>{name}</span>
-              <span>{r(eaten)} / {r(goal)}g {goal > 0 && <span style={{ color: "#888" }}>· {diff >= 0 ? `${diff} left` : `${-diff} over`}</span>}</span>
-            </div>
-            <div style={{ height: 6, background: "#f0f0f0", borderRadius: 3, overflow: "hidden" }}>
-              <div style={{ height: "100%", width: `${goal > 0 ? Math.min(100, Math.max(0, (eaten / goal) * 100)) : 0}%`, background: MACRO_COLORS[macro] }} />
-            </div>
-          </div>
-        );
-      })}
     </section>
   );
 }

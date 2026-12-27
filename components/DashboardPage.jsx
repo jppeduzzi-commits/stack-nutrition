@@ -19,8 +19,8 @@ const short = (key) => parseKey(key).toLocaleDateString("en-US", { month: "short
 export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, days, today, targets, maintenance, onOpenDay, onSetTargets, steps, photos, phase, onSaveSteps, onDeleteSteps, onSavePhoto, onDeletePhoto }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={label}>Today</div>
-      <MacroSummary totals={dayTotals(days[today])} targets={targets} />
+      <MacroSummary title="Today · nutrition targets" totals={dayTotals(days[today])} targets={targets} />
+      <WeekTargets days={days} today={today} targets={targets} onOpenDay={onOpenDay} />
       {!(targets.calories > 0) && (
         <button onClick={onSetTargets} style={{ ...card, fontSize: 13, fontWeight: 800, cursor: "pointer", color: "#0a0a0a" }}>Set your daily targets in Settings →</button>
       )}
@@ -34,24 +34,81 @@ export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, d
   );
 }
 
+// Current-week calorie targets at a glance. Tapping a day opens that day
+// in the Food Log, which shows an explicit "Back to Dashboard" button.
+function WeekTargets({ days, today, targets, onOpenDay }) {
+  const start = weekStart(today);
+  const goal = Math.max(0, Number(targets.calories) || 0);
+  const list = Array.from({ length: 7 }, (_, i) => {
+    const date = shiftKey(start, i);
+    const dayGoal = Math.max(0, Number(days[date]?.targets?.calories) || goal);
+    return { date, kcal: dayTotals(days[date]).kcal, goal: dayGoal };
+  });
+  return (
+    <section style={card} aria-label="This week nutrition targets">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
+        <div style={label}>This week · calorie target</div>
+        <div style={{ fontSize: 11, fontWeight: 700, color: "#999" }}>Tap a day to open it</div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 5 }}>
+        {list.map((d, i) => {
+          const pct = d.goal > 0 ? Math.min(100, (d.kcal / d.goal) * 100) : 0;
+          const isToday = d.date === today;
+          return (
+            <button key={d.date} onClick={() => onOpenDay(d.date)} aria-label={`Open ${short(d.date)} in Food Log`}
+              style={{ border: isToday ? "2px solid #0a0a0a" : "1.5px solid #e8e8e8", borderRadius: 10, background: "#fff", padding: "7px 2px 8px", cursor: "pointer", color: "#0a0a0a", fontFamily: "inherit" }}>
+              <div style={{ fontSize: 10, fontWeight: 800, color: "#999" }}>{"MTWTFSS"[i]}</div>
+              <div style={{ fontSize: 14, fontWeight: 900, margin: "1px 0 6px" }}>{parseKey(d.date).getDate()}</div>
+              <div aria-hidden="true" style={{ height: 34, background: "#f3f3f3", borderRadius: 6, display: "flex", alignItems: "flex-end", overflow: "hidden" }}>
+                <div style={{ width: "100%", height: `${pct}%`, minHeight: d.kcal > 0 ? 3 : 0, background: d.goal > 0 && d.kcal > d.goal ? "#E4574C" : "#0a0a0a" }} />
+              </div>
+              <div style={{ fontSize: 9, fontWeight: 800, color: "#888", marginTop: 5 }}>{d.kcal > 0 ? `${Math.round(d.kcal)} cal` : "—"}</div>
+            </button>
+          );
+        })}
+      </div>
+      {goal > 0 && <div style={{ fontSize: 11, fontWeight: 700, color: "#999", marginTop: 8 }}>Daily target {Math.round(goal).toLocaleString()} cal. Today is outlined.</div>}
+    </section>
+  );
+}
+
 function WeeklyRecap({ weights, days, today, onOpenDay }) {
   const thisWeek = weekStart(today);
   const [start, setStart] = useState(thisWeek);
+  const [open, setOpen] = useState(true);
   const first = weekStart([...Object.keys(days).filter((k) => days[k]), ...Object.keys(weights)].sort()[0] || today);
   const w = weekRecap(days, start, today);
   const weight = weightTrend(weights, start === thisWeek ? today : w.end);
   const isCurrent = start === thisWeek;
 
+  if (!open) {
+    return (
+      <section style={card}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+          <div>
+            <div style={label}>Weekly recap</div>
+            <div style={{ fontSize: 13, fontWeight: 800, color: "#888", marginTop: 2 }}>Closed</div>
+          </div>
+          <button style={arrow} onClick={() => setOpen(true)}>Show recap</button>
+        </div>
+      </section>
+    );
+  }
+
   return (
-    <section style={card}>
+    <section style={card} aria-label="Weekly recap">
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
         <button aria-label="Previous week" style={{ ...arrow, opacity: start <= first ? 0.3 : 1 }} disabled={start <= first} onClick={() => setStart(shiftKey(start, -7))}>‹</button>
         <div style={{ textAlign: "center" }}>
           <div style={label}>Weekly recap</div>
           <div style={{ fontSize: 14, fontWeight: 900, marginTop: 2 }}>{isCurrent ? "This week" : `${short(w.start)} – ${short(w.end)}`}</div>
         </div>
-        <button aria-label="Next week" style={{ ...arrow, opacity: start >= thisWeek ? 0.3 : 1 }} disabled={start >= thisWeek} onClick={() => setStart(shiftKey(start, 7))}>›</button>
+        <div style={{ display: "flex", gap: 6 }}>
+          <button aria-label="Next week" style={{ ...arrow, opacity: start >= thisWeek ? 0.3 : 1 }} disabled={start >= thisWeek} onClick={() => setStart(shiftKey(start, 7))}>›</button>
+          <button aria-label="Close weekly recap" style={arrow} onClick={() => setOpen(false)}>Close ×</button>
+        </div>
       </div>
+      <div style={{ fontSize: 11, fontWeight: 700, color: "#999", marginBottom: 8 }}>Tap a day below to open it in the Food Log. Use “Back to Dashboard” there to return.</div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 5, marginBottom: 14 }}>
         {w.days.map((d) => {
@@ -59,7 +116,7 @@ function WeeklyRecap({ weights, days, today, onOpenDay }) {
           return (
             <button key={d.date} disabled={d.status === "future"} onClick={() => onOpenDay(d.date)} aria-label={`${short(d.date)} ${d.status}`}
               style={{ border: "1.5px solid #e8e8e8", borderRadius: 8, background: bg, color: fg, padding: "6px 0", cursor: "pointer" }}>
-              <div style={{ fontSize: 10, fontWeight: 700 }}>{"MTWTFSS"[w.days.indexOf(d)]}</div>
+              <div style={{ fontSize: 10, fontWeight: 700 }}>{"MTWTFSS"[w.days.indexOf(d)]} {parseKey(d.date).getDate()}</div>
               <div style={{ fontSize: 13, fontWeight: 900, height: 17 }}>{mark}</div>
             </button>
           );
@@ -97,6 +154,7 @@ function WeeklyRecap({ weights, days, today, onOpenDay }) {
       <div style={{ fontSize: 10, fontWeight: 600, color: "#bbb", marginTop: 8, lineHeight: 1.5 }}>
         ✓ on a day = calories within 10%. Protein counts at 90% or more. Today and unlogged days aren&rsquo;t counted.
       </div>
+      <button style={{ ...arrow, width: "100%", marginTop: 12, padding: "10px 12px" }} onClick={() => setOpen(false)}>Close weekly recap</button>
     </section>
   );
 }

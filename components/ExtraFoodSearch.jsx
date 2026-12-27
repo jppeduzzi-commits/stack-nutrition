@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { matchesQuery } from "@/lib/foods";
+import { curatedMatchForName, foodSizesLabel, matchesQuery, rankFoods } from "@/lib/foods";
 
 const inputStyle = {
   width: "100%",
@@ -88,25 +88,33 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
       seen.add(f.id); seen.add(key);
       return true;
     });
-  const localMatches = q ? dedupe(localList.filter((f) => matchesQuery(f.name, q))).slice(0, MAX_LOCAL) : [];
+  // Rank both pools: generic queries ("tomato") surface the fresh
+  // curated staple first locally, and fresh/plain branded rows ahead of
+  // canned/sauce/paste/juice ones remotely (unless the query asks for
+  // those). Local/curated section already renders before branded.
+  const localMatches = q ? dedupe(rankFoods(localList.filter((f) => matchesQuery(f.name, q)), q)).slice(0, MAX_LOCAL) : [];
 
-  const remoteMatches = q.length < 2 ? [] : dedupe(remoteResults);
+  const remoteMatches = q.length < 2 ? [] : dedupe(rankFoods(remoteResults, q));
 
   const pickLocal = (food) => {
     // Carries its own macros too, so it fully replaces a branded pick's values.
-    onChange({ food: food.id, name: food.name, p: food.p, c: food.c, f: food.f, fi: food.fi || 0, micros: food.micros || null, servingSizeG: food.serving || null, servingLabel: food.unit ? `1 ${food.unit} · ${food.serving}g` : null });
+    onChange({ food: food.id, name: food.name, p: food.p, c: food.c, f: food.f, fi: food.fi || 0, micros: food.micros || null, servingSizeG: food.serving || null, servingLabel: food.unit ? `1 ${food.unit} · ${food.serving}g` : null, unit: food.unit || null, unitStep: food.unitStep ?? null, sizes: food.sizes || null });
     setQuery(food.name);
     setOpen(false);
   };
 
   const pickRemote = (food) => {
+    // The branded database carries no fiber column, so a remote
+    // high-fiber tortilla would log 0 fiber; borrow the curated
+    // counterpart's fiber density when the label name clearly matches.
+    const borrowed = !(Number(food.fi) > 0) ? curatedMatchForName(food.name, localList) : null;
     onChange({
       food: food.id,
       name: food.name,
       p: food.p,
       c: food.c,
       f: food.f,
-      fi: food.fi || 0,
+      fi: food.fi || borrowed?.fi || 0,
       servingSizeG: food.servingSizeG ?? null,
       servingLabel: food.servingLabel ?? null,
     });
@@ -171,7 +179,12 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
               </div>
               {localMatches.map((f) => (
                 <div key={f.id} onMouseDown={() => pickLocal(f)} style={resultRowStyle}>
-                  {f.name}
+                  <div>{f.name}</div>
+                  {foodSizesLabel(f) && (
+                    <div style={{ fontSize: 11, color: "#bbb", fontWeight: 600, marginTop: 2 }}>
+                      {foodSizesLabel(f)}
+                    </div>
+                  )}
                 </div>
               ))}
             </>

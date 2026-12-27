@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import { formatTime, MAX_MEALS, MEAL_NAMES, pctSum } from "@/lib/meals";
+import { useEffect, useRef, useState } from "react";
+import { formatTime, MAX_MEALS, moveMeal, pctSum } from "@/lib/meals";
 import BarcodeLookup from "./BarcodeLookup";
-import { dayEntries, formatKey, itemsFromMeal, makeItem, newId, shiftKey, sumItems } from "@/lib/log";
+import { dayEntries, formatKey, itemsFromMeal, makeItem, mealCopyOptions, newId, shiftKey, sumItems } from "@/lib/log";
 import ExtraFoodSearch from "./ExtraFoodSearch";
 import MacroSummary from "./MacroSummary";
 
@@ -31,8 +31,10 @@ export default function LogPage({
   date, today, onDateChange, day, ready, dayError, onRetryDay, targets, meals, daySolution,
   foodLookup, allFoods, saving, calcStale, onCalculateDay, onSaveEntry, onDeleteEntry,
   onRemoveEntryItem, onSkipMeal, onRestoreMeal, onMealPatch, onAddMeal, onDeleteMeal,
-  onSetPct, onToggleLock, onSortMeals, customFoods, onAddCustomFood, onDeleteCustomFood, focusMealId, onBack, backLabel,
+  onSetPct, onToggleLock, customFoods, onAddCustomFood, onDeleteCustomFood, focusMealId, onBack, backLabel,
   savedMeals, onSaveRecipe, onDeleteRecipe,
+  prevDay, prevDayReady, prevDayError, onRetryPrevDay, onCopyFromPrevDay, copySignal,
+  carbTiming, onCarbTimingChange, trainingInfo, onReorderMeals,
 }) {
   const entries = dayEntries(day);
   const skipped = day?.planSkipped || {};
@@ -64,6 +66,64 @@ export default function LogPage({
     ...extraEntries.flatMap((e) => e.items),
   ];
   const totals = sumItems(shownItems);
+
+  // Copy-from-previous-day sheet. The accountability prompt in App bumps
+  // copySignal to open it; only a change opens it, so coming back to this
+  // tab later doesn't reopen a sheet the user already dealt with.
+  const [copyOpen, setCopyOpen] = useState(false);
+  const seenCopySignal = useRef(copySignal);
+  useEffect(() => {
+    if (copySignal !== seenCopySignal.current) {
+      seenCopySignal.current = copySignal;
+      setCopyOpen(true);
+    }
+  }, [copySignal]);
+  const prevDate = shiftKey(date, -1);
+  const prevLabel = formatKey(prevDate, today);
+  const copyOptions = mealCopyOptions(prevDay, meals);
+
+  // Drag to reorder meals (pointer events, so touch works): the list
+  // previews the new order live and the drop persists it via each meal's
+  // `order` field. Up/down arrows on each meal are the fallback.
+  const [drag, setDrag] = useState(null); // { id, from, to }
+  const dragRef = useRef(null); // { id, from, to, midpoints }
+  const sectionRefs = useRef(new Map());
+  const displaySections = drag
+    ? (() => { const next = [...sections]; const [m] = next.splice(drag.from, 1); next.splice(drag.to, 0, m); return next; })()
+    : sections;
+  const startDrag = (index, e) => {
+    if (e.button != null && e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const midpoints = sections.map((s) => {
+      const el = sectionRefs.current.get(s.meal.id);
+      const rect = el?.getBoundingClientRect();
+      return rect ? rect.top + rect.height / 2 : 0;
+    });
+    dragRef.current = { id: sections[index].meal.id, from: index, to: index, midpoints };
+    setDrag({ id: sections[index].meal.id, from: index, to: index });
+  };
+  const moveDrag = (e) => {
+    const d = dragRef.current;
+    if (!d) return;
+    // Insertion point: how many other meals' midpoints the pointer passed.
+    const to = d.midpoints.filter((mid, i) => i !== d.from && e.clientY > mid).length;
+    if (to !== d.to) {
+      d.to = to;
+      setDrag({ id: d.id, from: d.from, to });
+    }
+  };
+  const endDrag = (commit) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    setDrag(null);
+    if (commit && d && d.to !== d.from) onReorderMeals(moveMeal(meals, d.from, d.to));
+  };
+  const moveByArrow = (index, dir) => {
+    const to = index + dir;
+    if (to < 0 || to >= meals.length) return;
+    onReorderMeals(moveMeal(meals, index, to));
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -116,6 +176,9 @@ export default function LogPage({
       ) : (
         <>
           {!isPast && (
+            <TimingToggle carbTiming={carbTiming} onCarbTimingChange={onCarbTimingChange} trainingInfo={trainingInfo} />
+          )}
+          {!isPast && (
             <div>
               <button
                 onClick={onCalculateDay}
@@ -140,16 +203,34 @@ export default function LogPage({
               )}
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => setCopyOpen(true)}
+            style={{ ...pill, alignSelf: "stretch", padding: "11px 18px", fontSize: 13, minHeight: 44 }}
+          >
+            Copy from {date === today ? "yesterday" : prevLabel}…
+          </button>
           {isPast && (
             <div style={{ fontSize: 11, fontWeight: 700, color: "#aaa", textAlign: "center" }}>
               Past day — edits here change this day only, never your plan.
             </div>
           )}
 
-          {sections.map((s) => (
+          {displaySections.map((s) => {
+            const index = sections.findIndex((x) => x.meal.id === s.meal.id);
+            return (
             <MealSection
               key={s.meal.id}
               section={s}
+              index={index}
+              isFirst={index === 0}
+              isLast={index === sections.length - 1}
+              dragging={drag?.id === s.meal.id}
+              sectionRef={(el) => { if (el) sectionRefs.current.set(s.meal.id, el); else sectionRefs.current.delete(s.meal.id); }}
+              onDragStart={startDrag}
+              onDragMove={moveDrag}
+              onDragEnd={endDrag}
+              onMoveByArrow={moveByArrow}
               date={date}
               isPast={isPast}
               isFuture={isFuture}
@@ -168,10 +249,10 @@ export default function LogPage({
               onDeleteMeal={onDeleteMeal}
               onSetPct={onSetPct}
               onToggleLock={onToggleLock}
-              onSortMeals={onSortMeals}
               autoOpen={focusMealId === s.meal.id}
             />
-          ))}
+            );
+          })}
 
           {extraEntries.map((e) => (
             <ExtraEntrySection
@@ -202,6 +283,211 @@ export default function LogPage({
           )}
         </>
       )}
+
+      {copyOpen && (
+        <CopySheet
+          key={date}
+          prevLabel={prevLabel}
+          dateLabel={formatKey(date, today)}
+          options={copyOptions}
+          ready={prevDayReady}
+          loadError={prevDayError}
+          onRetry={onRetryPrevDay}
+          sections={sections}
+          extraEntries={extraEntries}
+          onClose={() => setCopyOpen(false)}
+          onCopy={(keys) => { setCopyOpen(false); onCopyFromPrevDay(keys); }}
+        />
+      )}
+    </div>
+  );
+}
+
+// Carb/fat timing, same state as the Settings toggle -- changing it here
+// re-solves the day immediately (preview grams above update, Calculate
+// day shows "changes pending" and persists). Training time comes from
+// the Pre/Post Workout meals when they exist, else Settings.
+function TimingToggle({ carbTiming, onCarbTimingChange, trainingInfo }) {
+  const options = [
+    ["even", "Even split"],
+    ["shift", "Carbs near workout"],
+  ];
+  const trainingText = !trainingInfo
+    ? ""
+    : trainingInfo.source === "meals"
+      ? `Training ~${formatTime(trainingInfo.time)}${trainingInfo.pre && trainingInfo.post ? ` (between ${trainingInfo.pre.name} and ${trainingInfo.post.name})` : trainingInfo.pre ? ` (after ${trainingInfo.pre.name})` : ` (before ${trainingInfo.post.name})`}`
+      : `Training ${formatTime(trainingInfo.time)} (from Settings — add Pre/Post Workout meals to set it from them)`;
+  return (
+    <section style={{ ...card, padding: "10px 12px" }} aria-label="Carb and fat timing">
+      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, fontWeight: 900, marginRight: 2 }}>Carb timing</span>
+        {options.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={carbTiming === key}
+            onClick={() => onCarbTimingChange(key)}
+            style={{ ...(carbTiming === key ? dark : pill), minHeight: 40 }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div style={{ fontSize: 11, fontWeight: 600, color: "#888", lineHeight: 1.5, marginTop: 6 }}>
+        {carbTiming === "shift"
+          ? "Carbs shift toward meals closest to training; fat shifts away. Calories and protein per meal don't change."
+          : "Carbs and fat split evenly across meals by each meal's share of the day."}
+        {trainingText ? ` ${trainingText}.` : ""}
+      </div>
+    </section>
+  );
+}
+
+// Meal-selection sheet for copying the previous day: one checkbox per
+// meal that was logged, Select all, and a replace confirmation when a
+// chosen meal already has foods on the viewed day. Copied meals land in
+// the same slots (Breakfast → Breakfast), never one combined blob.
+function CopySheet({ prevLabel, dateLabel, options, ready, loadError, onRetry, sections, extraEntries, onClose, onCopy }) {
+  // null = everything selected (the default, including options that land
+  // after the sheet opens while the previous day is still loading).
+  const [selected, setSelected] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+  const isSelected = (key) => selected === null || selected.has(key);
+
+  const toggle = (key) => {
+    setConfirming(false);
+    setSelected((prev) => {
+      const next = new Set(prev === null ? options.map((o) => o.key) : prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+  const allSelected = options.length > 0 && options.every((o) => isSelected(o.key));
+  const chosen = options.filter((o) => isSelected(o.key));
+  // A chosen meal replaces what's logged in that slot on the viewed day.
+  // A plan preview doesn't count -- nothing has been logged there yet.
+  const conflicts = chosen.filter((o) =>
+    o.mealId
+      ? sections.find((s) => s.meal.id === o.mealId)?.entry?.items?.length > 0
+      : extraEntries.some((e) => !e.mealId && e.name === o.name && e.items.length > 0)
+  );
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Copy meals from ${prevLabel}`}
+      onClick={onClose}
+      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 60, display: "flex", alignItems: "flex-end", justifyContent: "center" }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ background: "#fff", borderRadius: "20px 20px 0 0", padding: "18px 16px calc(18px + env(safe-area-inset-bottom))", width: "100%", maxWidth: 720, maxHeight: "88dvh", overflowY: "auto", boxSizing: "border-box" }}
+      >
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 17, fontWeight: 900 }}>Copy from {prevLabel}</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: "#888", lineHeight: 1.5, marginTop: 2 }}>
+              Pick the meals to copy into {dateLabel}. Each one lands in its own meal slot, foods and grams included.
+            </div>
+          </div>
+          <button type="button" aria-label="Close" onClick={onClose}
+            style={{ background: "none", border: "none", color: "#888", fontSize: 20, cursor: "pointer", padding: "0 4px", fontFamily: "inherit" }}>
+            ×
+          </button>
+        </div>
+
+        {!ready && loadError ? (
+          <div style={{ textAlign: "center", color: "#888", padding: 28, fontSize: 13, fontWeight: 700, lineHeight: 1.6 }}>
+            <div style={{ marginBottom: 10 }}>Couldn&rsquo;t load {prevLabel}. Nothing has been changed.</div>
+            <button type="button" onClick={onRetry} style={{ ...dark, padding: "10px 18px", minHeight: 44 }}>Try again</button>
+          </div>
+        ) : !ready ? (
+          <div style={{ textAlign: "center", color: "#bbb", padding: 28, fontSize: 13, fontWeight: 700 }}>Loading {prevLabel}…</div>
+        ) : options.length === 0 ? (
+          <div style={{ textAlign: "center", color: "#888", padding: 28, fontSize: 13, fontWeight: 700, lineHeight: 1.6 }}>
+            Nothing was logged on {prevLabel}, so there&rsquo;s nothing to copy.
+          </div>
+        ) : (
+          <>
+            <label style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 2px 8px", cursor: "pointer", fontSize: 13, fontWeight: 900 }}>
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={() => { setConfirming(false); setSelected(allSelected ? new Set() : null); }}
+                style={{ width: 22, height: 22, accentColor: "#0a0a0a", flexShrink: 0 }}
+              />
+              Select all
+            </label>
+            <div>
+              {options.map((o) => {
+                const conflict = conflicts.some((c) => c.key === o.key);
+                return (
+                  <label
+                    key={o.key}
+                    style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "10px 2px", borderTop: "1px solid #f0f0f0", cursor: "pointer", minHeight: 44, boxSizing: "border-box" }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected(o.key)}
+                      onChange={() => toggle(o.key)}
+                      aria-label={`Copy ${o.name}`}
+                      style={{ width: 22, height: 22, accentColor: "#0a0a0a", flexShrink: 0, marginTop: 1 }}
+                    />
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ fontSize: 14, fontWeight: 900 }}>
+                        {o.time ? <span style={{ color: "#888", fontWeight: 700 }}>{formatTime(o.time)} </span> : null}
+                        {o.name}
+                      </span>
+                      {conflict && (
+                        <span style={{ fontSize: 9, fontWeight: 800, color: "#F59E0B", marginLeft: 6, letterSpacing: "0.06em" }}>
+                          REPLACES {dateLabel.toUpperCase()}
+                        </span>
+                      )}
+                      <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#888", marginTop: 1 }}>
+                        {macroLine(sumItems(o.items))}
+                      </span>
+                      <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#bbb", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {o.items.map((i) => `${i.name} ${r(i.grams)}g`).join(" · ")}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            {confirming ? (
+              <div style={{ marginTop: 14, background: "#fffbeb", borderRadius: 12, padding: "12px", fontSize: 12, fontWeight: 700, color: "#555", lineHeight: 1.55 }}>
+                {conflicts.map((c) => c.name).join(", ")} already {conflicts.length === 1 ? "has" : "have"} foods on {dateLabel}.
+                Copying replaces {conflicts.length === 1 ? "it" : "them"} — you can Undo right after.
+                <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
+                  <button type="button" onClick={() => onCopy(chosen.map((o) => o.key))} style={{ ...dark, padding: "10px 16px", fontSize: 13, minHeight: 44 }}>
+                    Replace &amp; copy {chosen.length} meal{chosen.length === 1 ? "" : "s"}
+                  </button>
+                  <button type="button" onClick={() => setConfirming(false)} style={{ ...pill, padding: "10px 16px", fontSize: 13, minHeight: 44 }}>
+                    Keep editing
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: "flex", gap: 6, marginTop: 14, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  disabled={!chosen.length}
+                  onClick={() => (conflicts.length ? setConfirming(true) : onCopy(chosen.map((o) => o.key)))}
+                  style={{ ...dark, padding: "11px 18px", fontSize: 13, minHeight: 44, opacity: chosen.length ? 1 : 0.3 }}
+                >
+                  Copy {chosen.length} meal{chosen.length === 1 ? "" : "s"} to {dateLabel}
+                </button>
+                <button type="button" onClick={onClose} style={{ ...pill, padding: "11px 18px", fontSize: 13, minHeight: 44 }}>
+                  Cancel
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -358,10 +644,84 @@ function MealMacroChips({ totals }) {
   );
 }
 
+// Tap the meal name to rename it in place. Enter or tapping away saves;
+// Escape cancels. Free text -- "Pre Workout" / "Post Workout" names are
+// what carb timing reads, so renaming to those just works.
+function InlineName({ meal, onMealPatch }) {
+  const [draft, setDraft] = useState(null); // null = not renaming
+  const cancelled = useRef(false);
+  if (draft === null) {
+    return (
+      <button
+        type="button"
+        aria-label={`Rename ${meal.name}`}
+        title="Tap to rename"
+        onClick={() => { cancelled.current = false; setDraft(meal.name); }}
+        style={{ background: "none", border: "none", padding: "2px 0", fontSize: 15, fontWeight: 900, color: "#0a0a0a", cursor: "pointer", fontFamily: "inherit", textAlign: "left", minHeight: 28 }}
+      >
+        {meal.name}
+      </button>
+    );
+  }
+  const commit = () => {
+    const name = draft.trim().slice(0, 40);
+    setDraft(null);
+    if (!cancelled.current && name && name !== meal.name) onMealPatch(meal.id, { name });
+  };
+  return (
+    <input
+      type="text"
+      value={draft}
+      autoFocus
+      aria-label="Meal name"
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.target.blur();
+        if (e.key === "Escape") { cancelled.current = true; e.target.blur(); }
+      }}
+      style={{ border: "1.5px solid #0a0a0a", borderRadius: 8, padding: "4px 8px", fontSize: 16, fontWeight: 900, color: "#0a0a0a", background: "#fff", outline: "none", fontFamily: "inherit", width: "min(220px, 100%)", boxSizing: "border-box" }}
+    />
+  );
+}
+
+// Tap the time on the rail to change it with the native time picker.
+// Order is explicit (dragging), so retiming a meal doesn't move it.
+function InlineTime({ meal, onMealPatch }) {
+  const [editing, setEditing] = useState(false);
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        aria-label={`Change ${meal.name} time, currently ${formatTime(meal.time)}`}
+        title="Tap to change time"
+        onClick={() => setEditing(true)}
+        style={{ background: "none", border: "none", padding: "2px 0", fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", minHeight: 28 }}
+      >
+        {formatTime(meal.time)}
+      </button>
+    );
+  }
+  return (
+    <input
+      type="time"
+      value={meal.time}
+      autoFocus
+      aria-label={`${meal.name} time`}
+      onChange={(e) => { if (e.target.value) onMealPatch(meal.id, { time: e.target.value }); }}
+      onBlur={() => setEditing(false)}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") e.target.blur(); }}
+      style={{ border: "1.5px solid #0a0a0a", borderRadius: 8, padding: "3px 2px", fontSize: 16, fontWeight: 700, background: "#fff", outline: "none", fontFamily: "inherit", width: 96, boxSizing: "border-box", position: "relative", zIndex: 3, boxShadow: "0 4px 14px rgba(0,0,0,0.15)" }}
+    />
+  );
+}
+
 function MealSection({
   section, date, isPast, isFuture, meals, allFoods, foodLookup, customFoods, onAddCustomFood,
   onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem, onSkipMeal, onRestoreMeal,
-  onMealPatch, onDeleteMeal, onSetPct, onToggleLock, onSortMeals, autoOpen,
+  onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen,
+  index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow,
 }) {
   const { meal, entry, previewItems, skipped } = section;
   const [editingOverride, setEditingOverride] = useState(null);
@@ -434,13 +794,51 @@ function MealSection({
     else onMealPatch(meal.id, { extras: (meal.extras || []).filter((_, i) => i !== key) });
   };
 
+  const railBtn = {
+    background: "none", border: "none", color: "#bbb", fontSize: 15, fontWeight: 800,
+    cursor: "pointer", fontFamily: "inherit", padding: 0, lineHeight: 1,
+    minWidth: 36, minHeight: 30, touchAction: "manipulation",
+  };
   return (
-    <section style={card}>
-      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+    <section
+      ref={sectionRef}
+      style={{
+        ...card, display: "flex", gap: 10,
+        ...(dragging ? { opacity: 0.85, boxShadow: "0 10px 28px rgba(0,0,0,0.18)", borderColor: "#0a0a0a", position: "relative", zIndex: 2 } : {}),
+      }}
+    >
+      {/* Calendar-style time rail: drag handle, tap-to-change time, and
+          up/down arrows as the no-drag fallback. The line runs the full
+          height of the meal like a timeline slot. */}
+      <div style={{ width: 62, flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", borderRight: "2px solid #f0f0f0", paddingRight: 8, boxSizing: "border-box" }}>
+        <button
+          type="button"
+          aria-label={`Drag to reorder ${meal.name}`}
+          title="Drag to reorder"
+          onPointerDown={(e) => onDragStart(index, e)}
+          onPointerMove={onDragMove}
+          onPointerUp={() => onDragEnd(true)}
+          onPointerCancel={() => onDragEnd(false)}
+          style={{ ...railBtn, fontSize: 18, cursor: "grab", touchAction: "none", minHeight: 36, color: dragging ? "#0a0a0a" : "#bbb" }}
+        >
+          ⠿
+        </button>
+        <InlineTime meal={meal} onMealPatch={onMealPatch} />
+        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: skipped ? "#ddd" : "#0a0a0a", margin: "6px 0" }} />
+        <button type="button" aria-label={`Move ${meal.name} up`} disabled={isFirst}
+          onClick={() => onMoveByArrow(index, -1)} style={{ ...railBtn, opacity: isFirst ? 0.25 : 1 }}>
+          ↑
+        </button>
+        <button type="button" aria-label={`Move ${meal.name} down`} disabled={isLast}
+          onClick={() => onMoveByArrow(index, 1)} style={{ ...railBtn, opacity: isLast ? 0.25 : 1 }}>
+          ↓
+        </button>
+      </div>
+
+      <div style={{ flex: 1, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ fontSize: 15, fontWeight: 900 }}>
-            <span style={{ color: "#888", fontWeight: 700 }}>{formatTime(meal.time)}</span> {meal.name}
-          </span>
+          <InlineName meal={meal} onMealPatch={onMealPatch} />
           {entry?.plan && (
             <span style={{ fontSize: 9, fontWeight: 800, color: entry.edited ? "#F59E0B" : "#10B981", marginLeft: 6, letterSpacing: "0.06em" }}>
               {entry.edited ? "PLAN · EDITED" : "PLAN"}
@@ -486,7 +884,6 @@ function MealSection({
           onMealPatch={onMealPatch}
           onSetPct={onSetPct}
           onToggleLock={onToggleLock}
-          onSortMeals={onSortMeals}
           onRemoveFromPlan={removeFromPlan}
           onRemoveThisDay={() => {
             if (entry) onDeleteEntry(entry.id);
@@ -500,6 +897,7 @@ function MealSection({
           }}
         />
       )}
+      </div>
     </section>
   );
 }
@@ -650,13 +1048,12 @@ function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood,
   );
 }
 
-// Meal settings, unobtrusive: name, time, share of day, plan foods,
-// remove-from-this-day, delete-meal-from-plan. Plan food removal here is
+// Meal settings, unobtrusive: share of day, plan foods,
+// remove-from-this-day, delete-meal-from-plan. (Name and time edit inline
+// in the header/rail.) Plan food removal here is
 // what takes a food out of the meal for today and future days; the × on a
 // food row only removes it from the day you're looking at.
-function MealEdit({ meal, meals, foodLookup, isPast, hasEntry, onMealPatch, onSetPct, onToggleLock, onSortMeals, onRemoveFromPlan, onRemoveThisDay, onDeleteMeal }) {
-  const names = MEAL_NAMES.includes(meal.name) ? MEAL_NAMES : [meal.name, ...MEAL_NAMES];
-  const taken = meals.filter((x) => x.id !== meal.id).map((x) => x.name);
+function MealEdit({ meal, meals, foodLookup, isPast, hasEntry, onRemoveFromPlan, onRemoveThisDay, onDeleteMeal, onSetPct, onToggleLock }) {
   const planFoods = [
     ...["protein", "carb", "fat"]
       .filter((role) => meal[`${role}Food`])
@@ -665,17 +1062,12 @@ function MealEdit({ meal, meals, foodLookup, isPast, hasEntry, onMealPatch, onSe
       .map((e, i) => ({ kind: "extra", key: i, name: e.name || foodLookup[e.food]?.name || e.food, locked: e.locked, grams: e.grams }))
       .filter((f) => f.name),
   ];
-  const input = { border: "1.5px solid #e8e8e8", borderRadius: 8, padding: "6px 8px", fontSize: 16, fontWeight: 700, background: "#fff", fontFamily: "inherit" };
   return (
     <div style={{ marginTop: 10, borderTop: "1px solid #f0f0f0", paddingTop: 10, display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", lineHeight: 1.5 }}>
+        Tap the meal name or its time to change them. Drag the ⠿ handle (or use ↑ ↓) to reorder.
+      </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-        <select value={meal.name} aria-label="Meal name" onChange={(e) => onMealPatch(meal.id, { name: e.target.value })}
-          style={{ ...input, flex: 1, minWidth: 130 }}>
-          {names.map((n) => <option key={n} value={n} disabled={taken.includes(n)}>{n}</option>)}
-        </select>
-        <input type="time" value={meal.time} aria-label={`${meal.name} time`}
-          onChange={(e) => e.target.value && onMealPatch(meal.id, { time: e.target.value })} onBlur={onSortMeals}
-          style={{ ...input, width: 124 }} />
         <PctField key={meal.pctOfDay} value={meal.pctOfDay} name={meal.name} onCommit={(v) => onSetPct(meal.id, v)} />
         <span style={{ fontSize: 12, fontWeight: 700, color: "#888" }}>% day</span>
         <button style={meal.locked ? dark : pill} aria-pressed={!!meal.locked} onClick={() => onToggleLock(meal.id)}>

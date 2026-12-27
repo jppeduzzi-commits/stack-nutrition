@@ -10,8 +10,8 @@ import {
   fbLoadSteps, fbSaveSteps, fbDeleteSteps, fbLoadPhotos, fbSavePhoto, fbDeletePhoto, withTimeout,
 } from "@/lib/db";
 import { loadPerson, rememberPerson } from "@/lib/person";
-import { applyUndoToDay, dateKey, itemsFromMeal, shiftKey, undoSnapshot } from "@/lib/log";
-import { addMeal, defaultMeals, hasFoods, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
+import { applyUndoToDay, copyItems, dateKey, itemsFromMeal, mealCopyOptions, newId, shiftKey, undoSnapshot, undoSnapshotMulti } from "@/lib/log";
+import { addMeal, defaultMeals, hasFoods, inferTrainingTime, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
 import { calculateTargets, computeMealTargets, solveMeal, solveDay } from "@/lib/solver";
 import { FOODS, FOOD_LOOKUP } from "@/lib/foods";
 import DashboardPage from "./DashboardPage";
@@ -88,6 +88,36 @@ const cleanDay = (d) =>
     : d;
 const DEFAULT_CARB_TIMING = "even";
 
+// First load: say what's happening, and if it's slow offer the retry
+// within a few seconds instead of making the user wait out the timeout.
+function LoadingScreen({ onRetry }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div style={{ padding: "120px 24px", textAlign: "center", color: "#bbb", fontSize: 13 }}>
+      <div style={{ fontWeight: 800, color: "#888", marginBottom: 6 }}>Loading your meals and log…</div>
+      {slow && (
+        <>
+          <div style={{ marginBottom: 14, lineHeight: 1.5 }}>
+            Taking longer than usual — probably the connection.
+            <br />
+            Nothing is lost; you can retry now.
+          </div>
+          <button
+            onClick={onRetry}
+            style={{ background: "#0a0a0a", color: "#fff", border: "none", borderRadius: 12, padding: "12px 20px", fontSize: 14, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}
+          >
+            Try again
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const [uid, setUid] = useState(null);
   const [person, setPerson] = useState(null);
@@ -97,6 +127,7 @@ export default function App() {
   const [attempt, setAttempt] = useState(0);
   const [saveError, setSaveError] = useState(""); // message, "" = none
   const [dayError, setDayError] = useState(false);
+  const [prevDayError, setPrevDayError] = useState(false); // copy sheet's source day failed to load
   const [dayAttempt, setDayAttempt] = useState(0);
   const [saving, setSaving] = useState(0);
   const [inputs, setInputs] = useState(DEFAULT_INPUTS);
@@ -120,6 +151,12 @@ export default function App() {
   const [logReturn, setLogReturn] = useState(null); // { tab, label } when Food Log was opened from elsewhere
   const [calcKey, setCalcKey] = useState(null); // foods+targets hash at last Calculate day
   const [lastDeleted, setLastDeleted] = useState(null); // undoSnapshot: exact prior entry state (beforeEntry null = preview)
+  // "Log today" accountability prompt: dismissed for the rest of that day,
+  // remembered across reloads so it never nags twice in one day.
+  const [promptDismissedFor, setPromptDismissedFor] = useState(() => {
+    try { return window.localStorage.getItem("stack-log-prompt-dismissed") || ""; } catch { return ""; }
+  });
+  const [copySignal, setCopySignal] = useState(0); // bump to open LogPage's copy sheet
   const saveTimer = useRef(null);
   const pendingPersonSave = useRef(null); // { personId, data } awaiting debounce
   const autoLogFirstRun = useRef(true);
@@ -156,10 +193,15 @@ export default function App() {
         // been updated to allow them yet, that must not block loading the
         // whole log. Core data still throws; optional data defaults empty.
         const optional = (p) => p.catch((e) => { console.error(e); return {}; });
-        const [doc, savedMeals, recent, savedWeights, savedSteps, savedPhotos] = await withTimeout(
+        // Steps/photos start loading now but don't block first paint --
+        // photos especially can be megabytes of data URLs, and a new
+        // account shouldn't wait on them to see an empty log. They fill
+        // in on the Dashboard when they land.
+        optional(withTimeout(fbLoadSteps(personId))).then((v) => { if (!stale) setSteps(v); });
+        optional(withTimeout(fbLoadPhotos(personId))).then((v) => { if (!stale) setPhotos(v); });
+        const [doc, savedMeals, recent, savedWeights] = await withTimeout(
           Promise.all([
             fbLoadPerson(personId), fbLoadMeals(personId), fbLoadRecentDays(personId), fbLoadWeights(personId),
-            optional(fbLoadSteps(personId)), optional(fbLoadPhotos(personId)),
           ])
         );
         if (stale) return;
@@ -181,16 +223,25 @@ export default function App() {
         if (Array.isArray(doc?.savedMeals))
           setSavedMeals(doc.savedMeals.filter((t) => t && t.id && t.name && Array.isArray(t.items)));
         setWeights(savedWeights);
-        setSteps(savedSteps);
-        setPhotos(savedPhotos);
         setDays(Object.fromEntries(recent.map((d) => [d.date, cleanDay(d)])));
         if (savedMeals.length) {
-          setMeals(upgradeMeals(savedMeals));
+          const upgraded = upgradeMeals(savedMeals);
+          setMeals(upgraded);
+          // One-time migration: meals saved before the explicit `order`
+          // field get their time order stamped in and saved, so a later
+          // drag (which may leave some meals' positions unchanged, and
+          // therefore unsaved) can't be undone by the next load
+          // re-deriving order from times.
+          if (savedMeals.some((m) => m.order == null || m.order === ""))
+            saveAll(upgraded.map((m) => fbSaveMeal(personId, m)));
         } else {
           // Nothing saved yet -- seed a starting point rather than "0 meals".
+          // Show it immediately and save behind the scenes: the seed ids are
+          // deterministic, so if the save is interrupted the next load just
+          // seeds the same three meals again instead of duplicating.
           const defaults = defaultMeals();
           setMeals(defaults);
-          await withTimeout(Promise.all(defaults.map((m) => fbSaveMeal(personId, m))));
+          saveAll(defaults.map((m) => fbSaveMeal(personId, m)));
         }
         if (!stale) setLoaded(true);
       } catch (e) {
@@ -201,13 +252,16 @@ export default function App() {
     return () => {
       stale = true;
     };
+    // saveAll is recreated every render; depending on it would reload
+    // the whole account on each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [personId, attempt]);
 
   // Bounded loading: if auth or the initial load hangs, offer a retry
   // instead of an endless spinner. (Name entry is exempt -- thinking time.)
   useEffect(() => {
     if (loaded || needsName || loadError) return;
-    const t = setTimeout(() => setLoadError(true), 25000);
+    const t = setTimeout(() => setLoadError(true), 15000);
     return () => clearTimeout(t);
   }, [loaded, needsName, loadError, attempt, personId]);
 
@@ -299,26 +353,31 @@ export default function App() {
   useEffect(() => {
     if (!personId || !loaded) return;
     let stale = false;
-    const loadOne = (d, isMain) => {
+    const loadOne = (d, kind) => {
       if (d in days) return;
-      withTimeout(fbLoadDay(personId, d), 15000)
+      withTimeout(fbLoadDay(personId, d), 10000)
         .then((doc) => {
-          if (!stale) setDays((prev) => (d in prev ? prev : { ...prev, [d]: cleanDay(doc) }));
+          if (stale) return;
+          if (kind === "prev") setPrevDayError(false);
+          setDays((prev) => (d in prev ? prev : { ...prev, [d]: cleanDay(doc) }));
         })
         .catch((e) => {
           console.error(e);
-          if (!stale && isMain) setDayError(true);
+          if (stale) return;
+          if (kind === "main") setDayError(true);
+          if (kind === "prev") setPrevDayError(true);
         });
     };
-    loadOne(date, true);
-    loadOne(shiftKey(date, -1), false);
+    loadOne(date, "main");
+    loadOne(shiftKey(date, -1), "prev");
+    loadOne(today, "other"); // the "log today" prompt needs today known
     return () => {
       stale = true;
     };
     // days read for the already-loaded check; re-running on every days
     // change would loop. dayAttempt is the manual retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personId, loaded, date, dayAttempt]);
+  }, [personId, loaded, date, today, dayAttempt]);
 
   // Custom foods join the lookup so solver, search and log all see them.
   const foodLookup = { ...FOOD_LOOKUP, ...Object.fromEntries(customFoods.map((f) => [f.id, f])) };
@@ -411,18 +470,20 @@ export default function App() {
   const undoDelete = async () => {
     if (!lastDeleted) return;
     const snapshot = lastDeleted;
-    const { date: d, entryId, beforeEntry, planSkipped } = snapshot;
+    const { date: d, planSkipped } = snapshot;
     setLastDeleted(null);
     // Restore the exact prior state: an entry that existed comes back
     // with its original flags; a plan preview goes back to no entry at
-    // all, so nothing counts as eaten and no EDITED flag remains.
+    // all, so nothing counts as eaten and no EDITED flag remains. A
+    // multi-entry snapshot (copy from yesterday) restores every slot.
     setDays((prev) => ({ ...prev, [d]: applyUndoToDay(prev[d], snapshot) }));
-    await saveAll([
-      beforeEntry
-        ? fbSaveEntry(personId, d, d < today ? days[d]?.targets || targets : targets, beforeEntry)
-        : fbDeleteEntry(personId, d, entryId),
-      fbSaveDayFields(personId, d, { planSkipped }),
-    ]);
+    const dayTargetsFor = d < today ? days[d]?.targets || targets : targets;
+    const restore = (id, before) =>
+      before ? fbSaveEntry(personId, d, dayTargetsFor, before) : fbDeleteEntry(personId, d, id);
+    const writes = snapshot.beforeEntries
+      ? Object.entries(snapshot.beforeEntries).map(([id, before]) => restore(id, before))
+      : [restore(snapshot.entryId, snapshot.beforeEntry)];
+    await saveAll([...writes, fbSaveDayFields(personId, d, { planSkipped })]);
   };
 
   const putWeight = (d, lb) =>
@@ -471,16 +532,24 @@ export default function App() {
     if (!(await save(fbDeletePhoto(personId, d)))) putMap(setPhotos)(d, before);
   };
 
-  const mealTargetsList = computeMealTargets(meals, targets, { trainingTime, carbTiming });
+  // Carb/fat timing centers on training: Pre/Post Workout meals bracket
+  // the session, so their midpoint wins; the Settings training time is
+  // only the fallback when neither meal exists. One state (carbTiming)
+  // drives both the Settings toggle and the Food Log toggle.
+  const trainingInfo = inferTrainingTime(meals, trainingTime);
+  const effectiveTrainingTime = trainingInfo.time;
+  const mealTargetsList = computeMealTargets(meals, targets, { trainingTime: effectiveTrainingTime, carbTiming });
   // Whole day solved together so meals rebalance to hit daily targets
   // instead of each meal coming up short in isolation.
   const daySolution = targets.calories > 0 && meals.some(hasFoods)
-    ? solveDay(meals, targets, foodLookup, { trainingTime, carbTiming })
+    ? solveDay(meals, targets, foodLookup, { trainingTime: effectiveTrainingTime, carbTiming })
     : null;
   // One Calculate day button: any change to foods, meal shares/times, or
-  // targets since the last calculation marks the day stale.
+  // targets since the last calculation marks the day stale. Toggling
+  // carb timing (here or in Settings) re-solves immediately as a preview
+  // and lands here as "changes pending" until Calculate day persists it.
   const currentCalcKey = JSON.stringify([
-    targets, trainingTime, carbTiming,
+    targets, effectiveTrainingTime, carbTiming,
     meals.map((m) => [m.id, m.name, m.time, m.pctOfDay, m.locked, m.proteinFood, m.carbFood, m.fatFood,
       (m.extras || []).map((e) => [e.food, e.locked ? e.grams : null, !!e.locked])]),
   ]);
@@ -565,7 +634,7 @@ export default function App() {
   }, [personId, loaded, autoLog, autoLogSince, phase?.startDate, today, planKey, targets.calories]);
 
   const openPerson = async (p) => {
-    await withTimeout(fbOpenPerson(p, uid), 15000);
+    await withTimeout(fbOpenPerson(p, uid));
     rememberPerson(p);
     setPerson(p);
     setNeedsName(false);
@@ -675,6 +744,96 @@ export default function App() {
       saveAll(writes);
     }
   };
+  // Copy selected meals from the day before the viewed day into the same
+  // meal slots on the viewed day -- foods and grams exactly as logged,
+  // fresh item ids. A slot that already has an entry is replaced in place
+  // (same entry id, flagged edited if it was a plan entry so auto-log
+  // leaves the copy alone); the sheet confirms before that happens. The
+  // whole copy is one Undo.
+  const copyFromPrevDay = async (selectedKeys) => {
+    const prevDate = shiftKey(date, -1);
+    const options = mealCopyOptions(daysRef.current[prevDate], meals).filter((o) => selectedKeys.includes(o.key));
+    if (!options.length) return;
+    const day = daysRef.current[date];
+    const entries = { ...(day?.entries || {}) };
+    const prevSkipped = day?.planSkipped || {};
+    const planSkipped = { ...prevSkipped };
+    const beforeEntries = {};
+    const writes = [];
+    const claimed = new Set(); // one existing entry is replaced at most once
+    for (const opt of options) {
+      let existing = null;
+      if (opt.mealId) {
+        existing =
+          Object.values(entries).find((e) => e.mealId === opt.mealId && e.plan && !claimed.has(e.id)) ||
+          Object.values(entries).find((e) => e.mealId === opt.mealId && !claimed.has(e.id)) ||
+          null;
+        delete planSkipped[opt.mealId]; // copying into a skipped meal un-skips it
+      } else {
+        // Ungrouped entry: replace a same-named ungrouped entry, else add.
+        existing = Object.values(entries).find((e) => !e.mealId && e.name === opt.name && !claimed.has(e.id)) || null;
+      }
+      if (existing) claimed.add(existing.id);
+      const entry = {
+        id: existing?.id || newId("entry"),
+        name: opt.name,
+        mealId: opt.mealId,
+        ...(existing?.plan ? { plan: true, edited: true } : {}),
+        loggedAt: existing?.loggedAt || Date.now(),
+        items: copyItems(opt.items),
+      };
+      beforeEntries[entry.id] = existing || null;
+      entries[entry.id] = entry;
+      writes.push(fbSaveEntry(personId, date, dayTargets, entry));
+    }
+    if (JSON.stringify(planSkipped) !== JSON.stringify(prevSkipped))
+      writes.push(fbSaveDayFields(personId, date, { planSkipped }));
+    setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), targets: dayTargets, entries, planSkipped } }));
+    if (await saveAll(writes)) {
+      const n = options.length;
+      setLastDeleted(undoSnapshotMulti(
+        date, beforeEntries, prevSkipped, "copied meals",
+        `Copied ${n} meal${n === 1 ? "" : "s"} from ${prevDate === shiftKey(today, -1) && date === today ? "yesterday" : "the day before"}.`
+      ));
+    } else {
+      // Put the day back exactly as it was; the save error is already shown.
+      setDays((prev) => ({ ...prev, [date]: day }));
+    }
+  };
+
+  // Accountability prompt's "use plan": log today's plan meals once,
+  // without flipping auto-log on for every day. Entries are plain plan
+  // entries, so Calculate day (and auto-log, if switched on later) can
+  // still update them like any other untouched plan meal.
+  const logPlanToday = () => {
+    const day = daysRef.current[today];
+    const entries = { ...(day?.entries || {}) };
+    const writes = [];
+    meals.forEach((m, i) => {
+      const items = planItems[i];
+      if (!items || day?.planSkipped?.[m.id]) return;
+      const existing = Object.values(entries).find((e) => e.mealId === m.id);
+      if (existing) return;
+      const entry = {
+        id: `plan_${m.id}`, name: m.name, mealId: m.id, plan: true,
+        loggedAt: Date.now(),
+        items: items.map((it, idx) => ({ ...it, id: `${m.id}_${idx}_${it.foodId || it.name}` })),
+      };
+      entries[entry.id] = entry;
+      writes.push(fbSaveEntry(personId, today, targets, entry));
+    });
+    if (writes.length) {
+      setDays((prev) => ({ ...prev, [today]: { ...(prev[today] || { date: today }), targets, entries } }));
+      saveAll(writes);
+    }
+  };
+
+  const dismissPrompt = () => {
+    const key = `${personId}:${today}`;
+    setPromptDismissedFor(key);
+    try { window.localStorage.setItem("stack-log-prompt-dismissed", key); } catch { /* private mode */ }
+  };
+
   // Switching tabs keeps the old scroll offset otherwise: with the tall
   // bottom padding (keyboard room) Dashboard/More opened mid-blank-page.
   useEffect(() => {
@@ -704,8 +863,9 @@ export default function App() {
       </div>
     );
   }
-  if (needsName) return <NameScreen onCheck={(p) => withTimeout(fbPersonExists(p.id), 15000)} onOpen={openPerson} />;
-  if (!loaded) return <div style={{ padding: "120px 24px", textAlign: "center", color: "#bbb", fontSize: 13 }}>Loading…</div>;
+  if (needsName) return <NameScreen onCheck={(p) => withTimeout(fbPersonExists(p.id))} onOpen={openPerson} />;
+  if (!loaded)
+    return <LoadingScreen key={attempt} onRetry={() => { setLoadError(false); setAttempt((n) => n + 1); }} />;
 
   // No targets = no dashboard. First run goes through setup -- but only
   // first run: an existing user who clears the calorie field on Strategy
@@ -734,6 +894,22 @@ export default function App() {
     );
   }
 
+  // Accountability prompt: today is empty and the plan isn't about to log
+  // itself (auto-log off, or on but not started / nothing to log). If
+  // auto-log will materialize today, there is nothing to ask. Skipping a
+  // meal today also counts as having made the call, so no prompt then.
+  const todayDay = days[today];
+  const todayEntries = Object.values(todayDay?.entries || {}).filter((e) => e?.items?.length);
+  const planWillMaterialize =
+    autoLog && targets.calories > 0 && planItems.some(Boolean) &&
+    today >= (phase?.startDate || autoLogSince || today);
+  const showLogPrompt =
+    (activeTab === "dashboard" || activeTab === "log") &&
+    today in days && !todayEntries.length && !planWillMaterialize &&
+    !Object.keys(todayDay?.planSkipped || {}).length &&
+    promptDismissedFor !== `${personId}:${today}`;
+  const planHasFood = planItems.some(Boolean);
+
   return (
     <div style={{ height: "100dvh", display: "flex", flexDirection: "column", background: "#f5f5f5" }}>
       <header style={{ flexShrink: 0, padding: "14px 20px 8px" }}>
@@ -752,7 +928,7 @@ export default function App() {
 
       {lastDeleted && (
         <div style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: 84, zIndex: 50, background: "#0a0a0a", color: "#fff", padding: "10px 18px", borderRadius: 14, boxShadow: "0 8px 24px rgba(0,0,0,0.25)", fontSize: 13, fontWeight: 700, display: "flex", justifyContent: "center", gap: 16, alignItems: "center", maxWidth: "calc(100vw - 32px)", whiteSpace: "nowrap" }}>
-          <span>Removed {lastDeleted.label || lastDeleted.beforeEntry?.name || "meal"}.</span>
+          <span>{lastDeleted.message || `Removed ${lastDeleted.label || lastDeleted.beforeEntry?.name || "meal"}.`}</span>
           <button type="button" onClick={undoDelete} style={{ background: "none", border: "none", color: "#7ee2b8", fontSize: 13, fontWeight: 900, cursor: "pointer", fontFamily: "inherit" }}>Undo</button>
           <button type="button" onClick={() => setLastDeleted(null)} aria-label="Dismiss" style={{ background: "none", border: "none", color: "#aaa", fontSize: 15, cursor: "pointer" }}>×</button>
         </div>
@@ -760,6 +936,52 @@ export default function App() {
 
       <main ref={mainRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 20px 40dvh" }}>
         <div style={{ maxWidth: 720, margin: "0 auto" }}>
+          {showLogPrompt && (
+            <section
+              aria-label="Log today"
+              style={{ background: "#0a0a0a", color: "#fff", borderRadius: 16, padding: "14px", marginBottom: 10, boxShadow: "0 4px 16px rgba(0,0,0,0.18)" }}
+            >
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 15, fontWeight: 900 }}>Log today</div>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "#bbb", lineHeight: 1.5, marginTop: 2 }}>
+                    Nothing logged yet today. Copy yesterday, use your plan, or start fresh.
+                  </div>
+                </div>
+                <button
+                  type="button" aria-label="Dismiss for today" onClick={dismissPrompt}
+                  style={{ background: "none", border: "none", color: "#888", fontSize: 18, cursor: "pointer", padding: "0 4px", fontFamily: "inherit" }}
+                >
+                  ×
+                </button>
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => { setDate(today); setLogReturn(null); setFocusMealId(null); setActiveTab("log"); setCopySignal((n) => n + 1); }}
+                  style={{ background: "#fff", color: "#0a0a0a", border: "none", borderRadius: 16, padding: "9px 14px", fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", minHeight: 40 }}
+                >
+                  Copy yesterday
+                </button>
+                {planHasFood && (
+                  <button
+                    type="button"
+                    onClick={() => { logPlanToday(); setDate(today); setLogReturn(null); setActiveTab("log"); }}
+                    style={{ background: "#fff", color: "#0a0a0a", border: "none", borderRadius: 16, padding: "9px 14px", fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", minHeight: 40 }}
+                  >
+                    Use plan
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { dismissPrompt(); setDate(today); setLogReturn(null); setActiveTab("log"); }}
+                  style={{ background: "none", color: "#fff", border: "1.5px solid #444", borderRadius: 16, padding: "9px 14px", fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", minHeight: 40 }}
+                >
+                  Start fresh
+                </button>
+              </div>
+            </section>
+          )}
           {activeTab === "dashboard" ? (
             <DashboardPage weights={weights} onSaveWeight={saveWeight} onDeleteWeight={deleteWeight} days={days} today={today} targets={targets} maintenance={calculateTargets(inputs).maintenance} onOpenDay={openDay} onSetTargets={() => setActiveTab("strategy")}
               steps={steps} photos={photos} phase={phase}
@@ -768,7 +990,7 @@ export default function App() {
             <LogPage
               date={date}
               today={today}
-              onDateChange={(d) => { setDayError(false); setDate((prev) => (typeof d === "function" ? d(prev) : d)); }}
+              onDateChange={(d) => { setDayError(false); setPrevDayError(false); setDate((prev) => (typeof d === "function" ? d(prev) : d)); }}
               day={days[date]}
               ready={dayReady}
               dayError={dayError && !dayReady}
@@ -785,7 +1007,6 @@ export default function App() {
               onDeleteMeal={deleteMeal}
               onSetPct={(id, v) => applyMeals(setPct(meals, id, v))}
               onToggleLock={(id) => applyMeals(toggleLock(meals, id))}
-              onSortMeals={() => setMeals(sortMeals)}
               onCalculateDay={calculateDay}
               foodLookup={foodLookup}
               allFoods={allFoods}
@@ -809,6 +1030,16 @@ export default function App() {
               onRemoveEntryItem={removeEntryItem}
               onSkipMeal={skipMeal}
               onRestoreMeal={restoreMeal}
+              prevDay={days[shiftKey(date, -1)]}
+              prevDayReady={shiftKey(date, -1) in days}
+              prevDayError={prevDayError && !(shiftKey(date, -1) in days)}
+              onRetryPrevDay={() => { setPrevDayError(false); setDayAttempt((n) => n + 1); }}
+              onCopyFromPrevDay={copyFromPrevDay}
+              copySignal={copySignal}
+              carbTiming={carbTiming}
+              onCarbTimingChange={setCarbTiming}
+              trainingInfo={trainingInfo}
+              onReorderMeals={applyMeals}
             />
           ) : activeTab === "more" ? (
             <MorePage person={person} onSwitch={switchPerson} onDelete={deletePerson} onNavigate={(t) => { setLogReturn(null); setActiveTab(t); }} customFoodCount={customFoods.length} recipeCount={savedMeals.length} />

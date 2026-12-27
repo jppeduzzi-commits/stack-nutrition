@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { matchesQuery } from "@/lib/foods";
+import { foodSizesLabel, matchesQuery, rankFoods } from "@/lib/foods";
 
 const inputStyle = {
   width: "100%",
@@ -49,10 +49,12 @@ export default function FoodSearch({ list, value, onChange, placeholder }) {
   }, [open, selected]);
 
   const q = query.trim().toLowerCase();
+  // Rank before dedupe/slice so a generic query ("tomato") surfaces the
+  // fresh curated staple ahead of canned/sauce/juice USDA variants.
   // Dedupe by normalized name (curated + USDA can carry the same food,
-  // e.g. two "Strawberries, raw"); first occurrence wins.
+  // e.g. two "Strawberries, raw"); best-ranked occurrence wins.
   const seen = new Set();
-  const matches = (q ? list.filter((f) => matchesQuery(f.name, q)) : list)
+  const matches = (q ? rankFoods(list.filter((f) => matchesQuery(f.name, q)), q) : list)
     .filter((f) => {
       const key = String(f.name || "").trim().toLowerCase();
       if (seen.has(f.id) || seen.has(key)) return false;
@@ -117,7 +119,12 @@ export default function FoodSearch({ list, value, onChange, placeholder }) {
                   borderBottom: "1px solid #f5f5f5",
                 }}
               >
-                {f.name}
+                <div>{f.name}</div>
+                {foodSizesLabel(f) && (
+                  <div style={{ fontSize: 11, color: "#bbb", fontWeight: 600, marginTop: 2 }}>
+                    {foodSizesLabel(f)}
+                  </div>
+                )}
               </div>
             ))
           )}

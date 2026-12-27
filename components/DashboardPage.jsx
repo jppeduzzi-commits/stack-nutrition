@@ -28,7 +28,8 @@ export default function DashboardPage({ weights, onSaveWeight, onDeleteWeight, d
           No phase set yet — add a start date, goal and rate in Settings to see your countdown →
         </button>
       )}
-      <WeekTargets days={days} today={today} targets={targets} onOpenDay={onOpenDay} />
+      <WeeklyNutrition days={days} today={today} targets={targets} onOpenDay={onOpenDay} />
+      <Insights days={days} weights={weights} today={today} targets={targets} maintenance={maintenance} phase={phase} />
       <FocusEnergyHabits days={days} weights={weights} steps={steps} today={today} targets={targets} maintenance={maintenance} onOpenDay={onOpenDay} />
       {!(targets.calories > 0) && (
         <button onClick={onSetTargets} style={{ ...card, fontSize: 13, fontWeight: 800, cursor: "pointer", color: "#0a0a0a" }}>Set your daily targets in Settings →</button>
@@ -239,5 +240,95 @@ function WeeklyRecap({ weights, days, today, onOpenDay }) {
       </div>
       <button style={{ ...arrow, width: "100%", marginTop: 12, padding: "10px 12px" }} onClick={() => setOpen(false)}>Close weekly recap</button>
     </section>
+  );
+}
+
+// Weekly nutrition grid: Mon-Sun columns, cal/protein/fat/carb bars per
+// day against target, today outlined, Consumed/Remaining toggle.
+function WeeklyNutrition({ days, today, targets, onOpenDay }) {
+  const [view, setView] = useState("consumed");
+  const start = weekStart(today);
+  const rows = [
+    ["Cal", "kcal", targets.calories, "#0a0a0a"],
+    ["P", "p", targets.proteinG, "#3B82F6"],
+    ["F", "f", targets.fatG, "#10B981"],
+    ["C", "c", targets.carbG, "#F59E0B"],
+  ];
+  const list = Array.from({ length: 7 }, (_, i) => {
+    const date = shiftKey(start, i);
+    return { date, totals: dayTotals(days[date]) };
+  });
+  return (
+    <section style={card} aria-label="Weekly nutrition">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
+        <div style={label}>Weekly nutrition</div>
+        <div role="group" aria-label="Weekly view" style={{ display: "flex", background: "#f3f3f3", borderRadius: 999, padding: 3 }}>
+          {[["consumed", "Consumed"], ["remaining", "Remaining"]].map(([key, lbl]) => (
+            <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key)}
+              style={{ border: "none", borderRadius: 999, padding: "4px 10px", fontSize: 11, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", background: view === key ? "#0a0a0a" : "transparent", color: view === key ? "#fff" : "#777" }}>
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 5 }}>
+        {list.map((d, i) => {
+          const isToday = d.date === today;
+          return (
+            <button key={d.date} onClick={() => onOpenDay(d.date)} aria-label={`Open ${short(d.date)} in Food Log`}
+              style={{ border: isToday ? "2px solid #0a0a0a" : "1.5px solid #e8e8e8", borderRadius: 10, background: "#fff", padding: "7px 4px 8px", cursor: "pointer", color: "#0a0a0a", fontFamily: "inherit" }}>
+              <div style={{ fontSize: 10, fontWeight: 800, color: "#999" }}>{"MTWTFSS"[i]}</div>
+              <div style={{ fontSize: 14, fontWeight: 900, margin: "1px 0 6px" }}>{parseKey(d.date).getDate()}</div>
+              {rows.map(([name, k, goal, color]) => {
+                const eaten = d.totals[k] || 0;
+                const shown = view === "remaining" ? Math.max(0, (goal || 0) - eaten) : eaten;
+                const pct = goal > 0 ? Math.min(100, (shown / goal) * 100) : 0;
+                return (
+                  <div key={k} style={{ marginBottom: 4 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 8, fontWeight: 800, color: "#aaa" }}>
+                      <span>{name}</span><span>{Math.round(shown)}</span>
+                    </div>
+                    <div aria-hidden="true" style={{ height: 5, background: "#f0f0f0", borderRadius: 999, overflow: "hidden" }}>
+                      <div style={{ height: "100%", width: `${pct}%`, background: view === "consumed" && goal > 0 && eaten > goal ? "#E4574C" : color }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </button>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: 11, fontWeight: 700, color: "#999", marginTop: 8 }}>Bars vs daily targets. Today is outlined — tap a day to open it.</div>
+    </section>
+  );
+}
+
+// Insights: expenditure, weight trend, goal progress at a glance.
+function Insights({ days, weights, today, targets, maintenance, phase }) {
+  const trend = weightTrend(weights, today);
+  const last7 = Array.from({ length: 7 }, (_, i) => shiftKey(today, -(6 - i)));
+  const logged = last7.map((d) => dayTotals(days[d]).kcal).filter((k) => k > 0);
+  const avgIntake = logged.length ? logged.reduce((a, b) => a + b, 0) / logged.length : null;
+  const goalText = phase && phase.goalWeight > 0 && trend.avg
+    ? `${Math.abs(trend.avg - phase.goalWeight).toFixed(1)} lb to ${phase.goalWeight} lb`
+    : "Set a goal in Strategy";
+  const cards = [
+    ["Expenditure", maintenance > 0 ? `${Math.round(maintenance).toLocaleString()} cal` : "—",
+      avgIntake ? `Avg intake ${Math.round(avgIntake).toLocaleString()} cal/day (7d)` : "Log food to refine this"],
+    ["Weight trend", trend.avg ? `${fmtLb(trend.avg)} lb` : "—",
+      trend.change !== null && trend.change !== undefined ? `${fmtChange(trend.change)} vs prior week` : "Weigh in daily for a trend"],
+    ["Goal progress", goalText,
+      phase?.startDate ? `Phase started ${short(phase.startDate)}` : "Countdown lives in Strategy"],
+  ];
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
+      {cards.map(([name, big, small]) => (
+        <section key={name} style={card} aria-label={name}>
+          <div style={label}>{name}</div>
+          <div style={{ fontSize: 19, fontWeight: 900, marginTop: 6, lineHeight: 1.2 }}>{big}</div>
+          <div style={{ fontSize: 11, fontWeight: 600, color: "#888", lineHeight: 1.5, marginTop: 3 }}>{small}</div>
+        </section>
+      ))}
+    </div>
   );
 }

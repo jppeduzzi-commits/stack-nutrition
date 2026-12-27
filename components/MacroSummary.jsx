@@ -28,7 +28,7 @@ export default function MacroSummary({ totals, targets, title = null, compact = 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: compact ? 4 : 8 }}>
         <div style={{ fontSize: 10, fontWeight: 800, color: "#999", letterSpacing: "0.1em", textTransform: "uppercase" }}>{title || "Nutrition"}</div>
         <div role="group" aria-label="Nutrition banner view" style={{ display: "flex", background: "#f3f3f3", borderRadius: 999, padding: 3 }}>
-          {[["totals", "Totals"], ["remaining", "Remaining"]].map(([key, lbl]) => (
+          {[["totals", "Consumed"], ["remaining", "Remaining"]].map(([key, lbl]) => (
             <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key)}
               style={{ border: "none", borderRadius: 999, padding: compact ? "3px 9px" : "5px 11px", fontSize: 11, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", background: view === key ? "#0a0a0a" : "transparent", color: view === key ? "#fff" : "#777" }}>
               {lbl}

@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { formatTime, MAX_MEALS, moveMeal, pctSum } from "@/lib/meals";
+import { formatTime, MAX_MEALS, moveMeal, nameForTime, pctSum } from "@/lib/meals";
 import BarcodeLookup from "./BarcodeLookup";
-import { dayEntries, formatKey, makeItem, mealCopyOptions, newId, shiftKey, sumItems } from "@/lib/log";
+import { dayEntries, formatKey, makeItem, mealCopyOptions, newId, parseKey, shiftKey, sumItems } from "@/lib/log";
+import AddFoodSheet from "./AddFoodSheet";
 import ExtraFoodSearch from "./ExtraFoodSearch";
 import MacroSummary from "./MacroSummary";
 
@@ -37,7 +38,7 @@ export default function LogPage({
   onSetPct, onToggleLock, customFoods, onAddCustomFood, onDeleteCustomFood, focusMealId, onBack, backLabel,
   savedMeals, onSaveRecipe, onDeleteRecipe,
   prevDay, prevDayReady, prevDayError, onRetryPrevDay, onCopyFromPrevDay, copySignal,
-  carbTiming, onCarbTimingChange, trainingInfo, onReorderMeals,
+  carbTiming, onCarbTimingChange, trainingInfo, onReorderMeals, days, addSignal,
 }) {
   const entries = dayEntries(day);
   const isFuture = date > today;
@@ -136,6 +137,43 @@ export default function LogPage({
     }, 60);
   };
 
+  // Add-food sheet: opened from a timeline hour, a meal's + button, or
+  // the bottom search bar (addSignal: { tab, nonce } from App).
+  const [sheet, setSheet] = useState(null); // { mealId, mealName, hour, tab }
+  const seenAddSignal = useRef(addSignal?.nonce);
+  useEffect(() => {
+    if (addSignal && addSignal.nonce !== seenAddSignal.current) {
+      seenAddSignal.current = addSignal.nonce;
+      const hour = new Date().getHours();
+      const near = [...meals].sort((a, b) =>
+        Math.abs(Number(a.time.slice(0, 2)) - hour) - Math.abs(Number(b.time.slice(0, 2)) - hour))[0];
+      setSheet({ mealId: near?.id || null, mealName: near?.name || "meal", hour, tab: addSignal.tab || "search" });
+    }
+    // meals read at signal time only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addSignal]);
+  const openSheetForHour = (hour) => {
+    const atHour = meals.find((m) => Number(m.time.slice(0, 2)) === hour);
+    setSheet({
+      mealId: atHour?.id || null,
+      mealName: atHour?.name || nameForTime(`${String(hour).padStart(2, "0")}:00`),
+      hour, tab: "search",
+    });
+  };
+  const commitSheet = (items) => {
+    if (!sheet || !items.length) return;
+    let mealId = sheet.mealId;
+    if (!mealId) {
+      // No meal slot at that hour yet: create it, then log under it.
+      mealId = onAddMealAtTime(`${String(sheet.hour).padStart(2, "0")}:00`);
+      if (!mealId) return;
+    }
+    const existing = entries.find((e) => e.mealId === mealId);
+    if (existing) onSaveEntry({ ...existing, items: [...existing.items, ...items] });
+    else onSaveEntry({ id: newId("entry"), name: sheet.mealName, mealId, loggedAt: 0, items });
+    setExpanded((prev) => new Set(prev).add(mealId));
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       {onBack && (
@@ -157,7 +195,8 @@ export default function LogPage({
         <button type="button" style={{ ...pill, minHeight: 38, padding: "6px 10px", touchAction: "manipulation" }} aria-label="Next day" onClick={() => onDateChange((prev) => shiftKey(prev, 1))}>Next day ›</button>
       </div>
 
-      <MacroSummary compact title="Day nutrition" totals={totals} targets={targets} />
+      <WeekStrip date={date} today={today} onDateChange={onDateChange} />
+      <MacroSummary compact title={date === today ? "Today" : formatKey(date, today)} totals={totals} targets={targets} />
       {ready && (
         <ActionsToolbar
           meals={meals}
@@ -258,7 +297,7 @@ export default function LogPage({
                     hour={hour}
                     isNow={date === today && hour === new Date().getHours()}
                     disabled={meals.length >= MAX_MEALS}
-                    onAdd={() => addAtTime(`${String(hour).padStart(2, "0")}:00`)}
+                    onAdd={() => openSheetForHour(hour)}
                   />
                 ));
               }
@@ -295,6 +334,7 @@ export default function LogPage({
                   autoOpen={focusMealId === s.meal.id}
                   autoRename={newMealId === s.meal.id}
                   onAutoRenameDone={() => setNewMealId(null)}
+                  onAddFood={() => setSheet({ mealId: s.meal.id, mealName: s.meal.name, hour: Number(s.meal.time.slice(0, 2)), tab: "search" })}
                 />
               );
             })}
@@ -328,6 +368,25 @@ export default function LogPage({
         </>
       )}
 
+      {sheet && (
+        <AddFoodSheet
+          mealName={sheet.mealName}
+          mealId={sheet.mealId}
+          hour={sheet.hour}
+          days={days || {}}
+          meals={meals}
+          allFoods={allFoods}
+          customFoods={customFoods || []}
+          savedMeals={savedMeals || []}
+          targets={targets}
+          dayTotals={totals}
+          initialTab={sheet.tab}
+          onClose={() => setSheet(null)}
+          onCommit={commitSheet}
+          onAddCustomFood={onAddCustomFood}
+          onDeleteRecipe={onDeleteRecipe}
+        />
+      )}
       {copyOpen && (
         <CopySheet
           key={date}
@@ -345,6 +404,30 @@ export default function LogPage({
           onCopy={(keys, dayCount) => { setCopyOpen(false); onCopyFromPrevDay(keys, dayCount); }}
         />
       )}
+    </div>
+  );
+}
+
+// Week date strip: the viewed day's week, tap a day to jump to it.
+// Today is dotted, the viewed day is filled.
+function WeekStrip({ date, today, onDateChange }) {
+  const dow = (parseKey(date).getDay() + 6) % 7; // Mon = 0
+  const start = shiftKey(date, -dow);
+  const days = Array.from({ length: 7 }, (_, i) => shiftKey(start, i));
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4 }} aria-label="Week">
+      {days.map((d, i) => {
+        const viewed = d === date;
+        return (
+          <button key={d} type="button" onClick={() => onDateChange(d)}
+            aria-label={formatKey(d, today)} aria-current={viewed ? "date" : undefined}
+            style={{ border: viewed ? "2px solid #0a0a0a" : "1.5px solid #e8e8e8", background: viewed ? "#0a0a0a" : "#fff", color: viewed ? "#fff" : "#0a0a0a", borderRadius: 10, padding: "5px 0 6px", cursor: "pointer", fontFamily: "inherit", touchAction: "manipulation" }}>
+            <div style={{ fontSize: 9, fontWeight: 800, opacity: 0.6 }}>{"MTWTFSS"[i]}</div>
+            <div style={{ fontSize: 14, fontWeight: 900, lineHeight: 1.2 }}>{parseKey(d).getDate()}</div>
+            <div aria-hidden="true" style={{ fontSize: 8, lineHeight: 1, height: 8 }}>{d === today ? "●" : ""}</div>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -909,7 +992,7 @@ function MealSection({
   section, meals, allFoods, foodLookup, customFoods, onAddCustomFood,
   onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem,
   onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen, autoRename, onAutoRenameDone, expanded, onToggleExpanded,
-  index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow,
+  index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow, onAddFood,
 }) {
   const { meal, entry } = section;
   const [editingOverride, setEditingOverride] = useState(null);
@@ -991,6 +1074,8 @@ function MealSection({
             {!expanded && items.length > 0 ? ` · ${items.map((i) => i.name).join(", ")}` : ""}
           </div>
         </div>
+        <button type="button" aria-label={`Add food to ${meal.name}`} title={`Add food to ${meal.name}`} onClick={onAddFood}
+          style={{ width: 34, height: 34, borderRadius: 999, border: "none", background: "#0a0a0a", color: "#fff", fontSize: 19, fontWeight: 800, lineHeight: 1, cursor: "pointer", fontFamily: "inherit", flexShrink: 0, touchAction: "manipulation" }}>+</button>
         {expanded && <button style={editing ? dark : pill} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit"}</button>}
         <button type="button" aria-expanded={!!expanded} aria-label={`${expanded ? "Collapse" : "Expand"} ${meal.name}`}
           onClick={onToggleExpanded}
@@ -1096,6 +1181,7 @@ function FoodRow({ item, onGrams, onRemove }) {
         <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}</div>
         <div style={{ fontSize: 10, fontWeight: 600, color: "#aaa" }}>{macroLine(t)}</div>
       </div>
+      <span aria-hidden="true" style={{ fontSize: 11, color: "#bbb" }}>✎</span>
       <GramsField key={item.grams} grams={item.grams} name={item.name} onCommit={onGrams} />
       <span style={{ fontSize: 11, fontWeight: 700, color: "#888" }}>g</span>
       <button

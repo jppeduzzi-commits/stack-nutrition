@@ -21,19 +21,19 @@ export function macroLine(t) {
   return `${r(t.kcal)} cal · ${r(t.p)}P ${r(t.c)}C ${r(t.f)}F${t.fi > 0.5 ? ` ${r(t.fi)} fiber` : ""}`;
 }
 
-export default function LogPage({ date, today, onDateChange, day, ready, dayError, onRetryDay, targets, meals, mealTargets, foodLookup, allFoods, saving, onSaveEntry, onDeleteEntry, onEditMeal, autoLog, daySolution, foods, onMealPatch, onAddMeal, onRemoveLastMeal, onSetPct, onToggleLock, onSortMeals, onCalculateDay, savedMeals, yesterday, onSaveTemplate, onDeleteTemplate, customFoods, onAddCustomFood, onDeleteCustomFood }) {
+export default function LogPage({ date, today, onDateChange, day, ready, dayError, onRetryDay, targets, meals, mealTargets, foodLookup, allFoods, saving, onSaveEntry, onDeleteEntry, onRemoveEntryItem, onEditMeal, autoLog, daySolution, foods, onMealPatch, onAddMeal, onRemoveLastMeal, onSetPct, onToggleLock, onSortMeals, onCalculateDay, savedMeals, yesterday, onSaveTemplate, onDeleteTemplate, customFoods, onAddCustomFood, onDeleteCustomFood }) {
   const entries = dayEntries(day);
   const totals = dayTotals(day);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <button style={pill} aria-label="Previous day" onClick={() => onDateChange(shiftKey(date, -1))}>‹</button>
+        <button type="button" style={{ ...pill, minWidth: 48, minHeight: 44, fontSize: 18, touchAction: "manipulation" }} aria-label="Previous day" onClick={() => onDateChange((prev) => shiftKey(prev, -1))}>‹</button>
         <div style={{ textAlign: "center" }}>
           <div style={{ fontSize: 17, fontWeight: 900 }}>{formatKey(date, today)}</div>
           <div style={{ fontSize: 10, fontWeight: 700, color: "#888", visibility: saving ? "visible" : "hidden" }}>Saving…</div>
         </div>
-        <button style={{ ...pill, opacity: date >= today ? 0.3 : 1 }} aria-label="Next day" disabled={date >= today} onClick={() => onDateChange(shiftKey(date, 1))}>›</button>
+        <button type="button" style={{ ...pill, minWidth: 48, minHeight: 44, fontSize: 18, touchAction: "manipulation", opacity: date >= today ? 0.3 : 1 }} aria-label="Next day" disabled={date >= today} onClick={() => onDateChange((prev) => (prev >= today ? prev : shiftKey(prev, 1)))}>›</button>
       </div>
 
       <MacroSummary totals={totals} targets={targets} />
@@ -88,7 +88,7 @@ export default function LogPage({ date, today, onDateChange, day, ready, dayErro
             <div style={label}>Eaten</div>
             {entries.length === 0 && <div style={{ fontSize: 13, color: "#bbb", fontWeight: 600 }}>Nothing logged yet.</div>}
             {entries.map((e) => (
-              <Entry key={e.id} entry={e} onSave={onSaveEntry} onDelete={() => onDeleteEntry(e.id)}
+              <Entry key={e.id} entry={e} onSave={onSaveEntry} onDelete={() => onDeleteEntry(e.id)} onRemoveItem={(itemId) => onRemoveEntryItem(e.id, itemId)}
                 onSaveTemplate={() => onSaveTemplate({ id: newId("template"), name: e.name, mealId: e.mealId || null, items: e.items })} />
             ))}
           </section>
@@ -299,7 +299,7 @@ function CustomFoodForm({ onAdd }) {
   );
 }
 
-function Entry({ entry, onSave, onDelete, onSaveTemplate }) {
+function Entry({ entry, onSave, onDelete, onRemoveItem, onSaveTemplate }) {
   const [saved, setSaved] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const setGrams = (id, grams) => onSave({ ...entry, items: entry.items.map((i) => (i.id === id ? { ...i, grams } : i)) });
@@ -330,8 +330,8 @@ function Entry({ entry, onSave, onDelete, onSaveTemplate }) {
           <GramsField key={i.grams} grams={i.grams} name={i.name} onCommit={(g) => setGrams(i.id, g)} />
           <span style={{ fontSize: 11, fontWeight: 700, color: "#888" }}>g</span>
           <button aria-label={`Remove ${i.name}`} title={`Remove ${i.name}`}
-            onClick={() => { const items = entry.items.filter((x) => x.id !== i.id); items.length ? onSave({ ...entry, items }) : onDelete(); }}
-            style={{ background: "none", border: "1.5px solid #f0d9d7", borderRadius: 8, color: "#a4302a", fontSize: 14, fontWeight: 800, padding: "4px 8px", cursor: "pointer" }}>×</button>
+            onClick={() => onRemoveItem(i.id)}
+            style={{ background: "none", border: "1.5px solid #f0d9d7", borderRadius: 8, color: "#a4302a", fontSize: 14, fontWeight: 800, padding: "4px 8px", minWidth: 36, minHeight: 36, touchAction: "manipulation", cursor: "pointer" }}>×</button>
         </div>
       ))}
       <button

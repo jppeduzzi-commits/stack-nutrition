@@ -30,7 +30,10 @@ export default function FoodSearch({ list, value, onChange, placeholder }) {
   const [syncedValue, setSyncedValue] = useState(value);
   if (value !== syncedValue) {
     setSyncedValue(value);
-    setQuery(selected ? selected.name : "");
+    // Never rewrite the field mid-typing: a parent re-render while the
+    // dropdown is open used to eat characters (the space in
+    // "basmati rice"). The typed text is the user's until they pick/leave.
+    if (!open) setQuery(selected ? selected.name : "");
   }
 
   useEffect(() => {
@@ -46,7 +49,17 @@ export default function FoodSearch({ list, value, onChange, placeholder }) {
   }, [open, selected]);
 
   const q = query.trim().toLowerCase();
-  const matches = (q ? list.filter((f) => matchesQuery(f.name, q)) : list).slice(0, MAX_RESULTS);
+  // Dedupe by normalized name (curated + USDA can carry the same food,
+  // e.g. two "Strawberries, raw"); first occurrence wins.
+  const seen = new Set();
+  const matches = (q ? list.filter((f) => matchesQuery(f.name, q)) : list)
+    .filter((f) => {
+      const key = String(f.name || "").trim().toLowerCase();
+      if (seen.has(f.id) || seen.has(key)) return false;
+      seen.add(f.id); seen.add(key);
+      return true;
+    })
+    .slice(0, MAX_RESULTS);
 
   const pick = (food) => {
     onChange(food.id);
@@ -58,6 +71,10 @@ export default function FoodSearch({ list, value, onChange, placeholder }) {
     <div ref={containerRef} style={{ position: "relative" }}>
       <input
         type="text"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
         value={query}
         placeholder={placeholder ?? "Search foods…"}
         onFocus={(e) => { setOpen(true); setTimeout(() => e.target.scrollIntoView({ block: "start", behavior: "smooth" }), 250); }}

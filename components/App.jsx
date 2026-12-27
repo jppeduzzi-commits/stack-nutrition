@@ -65,8 +65,23 @@ const cleanDay = (d) =>
   d && typeof d === "object"
     ? {
         ...d,
+        // The map key is authoritative: older entries may carry a missing
+        // or mismatched id field, which made Remove silently target a
+        // non-existent entry. Item ids get the same treatment so removing
+        // one food removes exactly that food.
         entries: Object.fromEntries(
-          Object.entries(d.entries || {}).filter(([, e]) => e && typeof e === "object" && Array.isArray(e.items))
+          Object.entries(d.entries || {})
+            .filter(([, e]) => e && typeof e === "object" && Array.isArray(e.items))
+            .map(([key, e]) => {
+              const seen = new Set();
+              const items = e.items.map((it, idx) => {
+                let id = it && it.id ? String(it.id) : `${key}_item_${idx}`;
+                if (seen.has(id)) id = `${id}_${idx}`;
+                seen.add(id);
+                return { ...it, id };
+              });
+              return [key, { ...e, id: key, items }];
+            })
         ),
         planSkipped: d.planSkipped && typeof d.planSkipped === "object" ? d.planSkipped : {},
         targets: d.targets ? cleanTargets(d.targets) : undefined,
@@ -109,6 +124,7 @@ export default function App() {
   const pendingPersonSave = useRef(null); // { personId, data } awaiting debounce
   const autoLogFirstRun = useRef(true);
   const daysRef = useRef({});
+  const mainRef = useRef(null);
   daysRef.current = days; // auto-log's debounce must see the latest log
   const personId = person?.id;
 
@@ -305,7 +321,15 @@ export default function App() {
 
   // Custom foods join the lookup so solver, search and log all see them.
   const foodLookup = { ...FOOD_LOOKUP, ...Object.fromEntries(customFoods.map((f) => [f.id, f])) };
-  const allFoods = [...Object.values(FOODS).flat(), ...customFoods];
+  const allFoods = (() => {
+    const seen = new Set();
+    return [...Object.values(FOODS).flat(), ...customFoods].filter((f) => {
+      const key = String(f.name || "").trim().toLowerCase();
+      if (seen.has(f.id) || seen.has(key)) return false;
+      seen.add(f.id); seen.add(key);
+      return true;
+    });
+  })();
   const foodsWithCustom = {
     protein: [...FOODS.protein, ...customFoods],
     carb: [...FOODS.carb, ...customFoods],
@@ -332,19 +356,35 @@ export default function App() {
     setEntry(date, entry.id, entry);
     if (!(await save(fbSaveEntry(personId, date, dayTargets, entry)))) setEntry(date, entry.id, before);
   };
-  const deleteEntry = async (id) => {
+  const deleteEntry = async (id, label) => {
     const before = days[date]?.entries?.[id];
     const prevSkipped = days[date]?.planSkipped || {};
     setEntry(date, id, null);
     const ok = await save(fbDeleteEntry(personId, date, id));
     if (!ok) return setEntry(date, id, before);
-    if (before) setLastDeleted({ date, entry: before, planSkipped: prevSkipped });
+    if (before) setLastDeleted({ date, entry: before, planSkipped: prevSkipped, label: label || before.name });
     // Deleting a plan meal is an exception for that day only.
     if (before?.plan && before.mealId) {
       const planSkipped = { ...prevSkipped, [before.mealId]: true };
       setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped } }));
       save(fbSaveDayFields(personId, date, { planSkipped }));
     }
+  };
+  // Removing one food from an entry (grouped meal or single ungrouped
+  // food alike) is undoable: lastDeleted keeps the whole original entry,
+  // so Undo restores it exactly, plan flags included.
+  const removeEntryItem = async (entryId, itemId) => {
+    const before = days[date]?.entries?.[entryId];
+    if (!before) return;
+    const item = before.items.find((i) => i.id === itemId);
+    if (!item) return;
+    if (before.items.length <= 1) return deleteEntry(entryId, item.name);
+    const prevSkipped = days[date]?.planSkipped || {};
+    // Hand-editing a plan entry makes it an exception auto-log leaves alone.
+    const next = { ...before, items: before.items.filter((i) => i.id !== itemId), ...(before.plan ? { edited: true } : {}) };
+    setEntry(date, entryId, next);
+    if (!(await save(fbSaveEntry(personId, date, dayTargets, next)))) return setEntry(date, entryId, before);
+    setLastDeleted({ date, entry: before, planSkipped: prevSkipped, label: item.name });
   };
   const undoDelete = async () => {
     if (!lastDeleted) return;
@@ -551,6 +591,12 @@ export default function App() {
       };
     }));
   };
+  // Switching tabs keeps the old scroll offset otherwise: with the tall
+  // bottom padding (keyboard room) Dashboard/More opened mid-blank-page.
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [activeTab]);
+
   const openDay = (d) => {
     setDate(d);
     setActiveTab("log");
@@ -608,7 +654,7 @@ export default function App() {
 
   return (
     <div style={{ height: "100dvh", display: "flex", flexDirection: "column", background: "#f5f5f5" }}>
-      <header style={{ flexShrink: 0, padding: "16px 20px 10px" }}>
+      <header style={{ flexShrink: 0, padding: "14px 20px 8px" }}>
         <div style={{ maxWidth: 720, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div style={{ fontSize: 26, fontWeight: 900, color: "#0a0a0a", letterSpacing: "-0.03em", lineHeight: 1 }}>
             STACK NUTRITION
@@ -624,13 +670,13 @@ export default function App() {
 
       {lastDeleted && (
         <div style={{ flexShrink: 0, background: "#0a0a0a", color: "#fff", padding: "10px 20px", fontSize: 13, fontWeight: 700, display: "flex", justifyContent: "center", gap: 16, alignItems: "center" }}>
-          <span>Removed {lastDeleted.entry.name}.</span>
+          <span>Removed {lastDeleted.label || lastDeleted.entry.name}.</span>
           <button onClick={undoDelete} style={{ background: "none", border: "none", color: "#7ee2b8", fontSize: 13, fontWeight: 900, cursor: "pointer", fontFamily: "inherit" }}>Undo</button>
           <button onClick={() => setLastDeleted(null)} aria-label="Dismiss" style={{ background: "none", border: "none", color: "#aaa", fontSize: 15, cursor: "pointer" }}>×</button>
         </div>
       )}
 
-      <main style={{ flex: 1, overflowY: "auto", padding: "16px 20px 40dvh" }}>
+      <main ref={mainRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 20px 40dvh" }}>
         <div style={{ maxWidth: 720, margin: "0 auto" }}>
           {activeTab === "dashboard" ? (
             <DashboardPage weights={weights} onSaveWeight={saveWeight} onDeleteWeight={deleteWeight} days={days} today={today} targets={targets} maintenance={calculateTargets(inputs).maintenance} onOpenDay={openDay} onSetTargets={() => setActiveTab("strategy")}
@@ -640,7 +686,7 @@ export default function App() {
             <LogPage
               date={date}
               today={today}
-              onDateChange={(d) => { setDayError(false); setDate(d); }}
+              onDateChange={(d) => { setDayError(false); setDate((prev) => (typeof d === "function" ? d(prev) : d)); }}
               day={days[date]}
               ready={dayReady}
               dayError={dayError && !dayReady}
@@ -678,6 +724,7 @@ export default function App() {
               saving={saving > 0}
               onSaveEntry={saveEntry}
               onDeleteEntry={deleteEntry}
+              onRemoveEntryItem={removeEntryItem}
               onEditMeal={openMeal}
             />
           ) : activeTab === "more" ? (

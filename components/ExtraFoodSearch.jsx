@@ -78,9 +78,19 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
   }, [query]);
 
   const q = query.trim().toLowerCase();
-  const localMatches = q ? localList.filter((f) => matchesQuery(f.name, q)).slice(0, MAX_LOCAL) : [];
+  // Dedupe by normalized name across local + branded results (curated and
+  // USDA both carry e.g. "Strawberries, raw"); local/curated wins.
+  const seen = new Set();
+  const dedupe = (list) =>
+    list.filter((f) => {
+      const key = String(f.name || "").trim().toLowerCase();
+      if (seen.has(f.id) || seen.has(key)) return false;
+      seen.add(f.id); seen.add(key);
+      return true;
+    });
+  const localMatches = q ? dedupe(localList.filter((f) => matchesQuery(f.name, q))).slice(0, MAX_LOCAL) : [];
 
-  const remoteMatches = q.length < 2 ? [] : remoteResults;
+  const remoteMatches = q.length < 2 ? [] : dedupe(remoteResults);
 
   const pickLocal = (food) => {
     // Carries its own macros too, so it fully replaces a branded pick's values.
@@ -108,12 +118,19 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
     <div ref={containerRef} style={{ position: "relative" }}>
       <input
         type="text"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
         value={query}
         placeholder={placeholder ?? "Search foods, including branded…"}
         onFocus={(e) => { setOpen(true); setTimeout(() => e.target.scrollIntoView({ block: "start", behavior: "smooth" }), 250); }}
         onChange={(e) => {
+          // Preserve the raw typed text exactly, spaces included.
           setQuery(e.target.value);
-          onClear?.(); // typed text no longer matches the picked food
+          // Typed text no longer matches the picked food -- clear it once,
+          // not per keystroke: parent updates mid-typing can drop chars.
+          if (value?.food || value?.name) onClear?.();
           setOpen(true);
         }}
         style={{ ...inputStyle, scrollMarginTop: 80 }}

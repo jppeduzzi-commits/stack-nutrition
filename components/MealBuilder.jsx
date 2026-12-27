@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { solveMeal } from "@/lib/solver";
 import { MACRO_COLORS } from "@/lib/constants";
 import MacroBadge from "./MacroBadge";
@@ -49,13 +49,15 @@ function MacroSection({ macro, foods, foodLookup, primaryValue, onPrimaryChange,
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
         <MacroBadge macro={macro} />
         {Number.isFinite(resultGrams) && (
-          <div style={{ fontSize: 13, fontWeight: 800, color: MACRO_COLORS[macro] }}>{fmt(resultGrams)}g</div>
+          <div style={{ fontSize: 22, fontWeight: 900, color: MACRO_COLORS[macro] }}>{fmt(resultGrams)}g</div>
         )}
       </div>
 
       <FoodSearch list={foods} value={primaryValue} onChange={onPrimaryChange} placeholder="Search foods…" />
-      {resultLabel && (
-        <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", marginTop: 6 }}>solved: {resultLabel}</div>
+      {resultLabel && Number.isFinite(resultGrams) && (
+        <div style={{ fontSize: 12, fontWeight: 800, color: "#0a0a0a", marginTop: 6 }}>
+          Eat {fmt(resultGrams)}g of {resultLabel}
+        </div>
       )}
 
       {extras.length > 0 && (
@@ -117,6 +119,13 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
   const allFoods = useMemo(() => ALL_ROLES.concat("extra").flatMap((r) => foods[r] || []), [foods]);
 
   const result = solveMeal(meal, null, foodLookup, mealTargets);
+  // Grams only show after an explicit Calculate tap, and go stale (hidden)
+  // the moment foods, extras, or targets change -- no silent numbers.
+  const calcKey = JSON.stringify([meal.proteinFood, meal.carbFood, meal.fatFood, meal.extras || [], mealTargets]);
+  const [calculatedKey, setCalculatedKey] = useState(null);
+  const [savedKey, setSavedKey] = useState(null);
+  const fresh = calculatedKey === calcKey && result && !result.error;
+  const stale = calculatedKey && calculatedKey !== calcKey;
 
   const setPrimary = (role) => (id) => onUpdate({ [`${role}Food`]: id });
 
@@ -191,6 +200,69 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
         </div>
       )}
 
+      <section style={{ ...card, padding: 16 }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "#888", lineHeight: 1.5, marginBottom: 10 }}>
+          Meal target: {fmt(mealTargets?.mealP)}g protein · {fmt(mealTargets?.mealC)}g carbs · {fmt(mealTargets?.mealF)}g fat.
+          Pick your foods below, then calculate exactly how many grams of each to eat.
+        </div>
+        <button
+          onClick={() => { setCalculatedKey(calcKey); setSavedKey(null); }}
+          disabled={!result || result.error === "missing_food"}
+          style={{
+            width: "100%", background: "#0a0a0a", color: "#fff", border: "none", borderRadius: 14,
+            padding: "14px 20px", fontSize: 15, fontWeight: 900, cursor: "pointer",
+            opacity: !result || result.error === "missing_food" ? 0.3 : 1, fontFamily: "inherit",
+          }}
+        >
+          {stale ? "Recalculate grams" : "Calculate grams"}
+        </button>
+        {stale && (
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#F59E0B", marginTop: 8 }}>
+            Foods or targets changed — tap Recalculate grams for updated amounts.
+          </div>
+        )}
+        {fresh && (
+          <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+            {ALL_ROLES.map((role) => (
+              <div key={role} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <span style={{ fontSize: 13, fontWeight: 700, color: "#555" }}>{foodLookup[meal[`${role}Food`]]?.name}</span>
+                <span style={{ fontSize: 20, fontWeight: 900, color: MACRO_COLORS[role] }}>{Math.round(result[`${role}FoodGrams`])}g</span>
+              </div>
+            ))}
+            {(meal.extras || []).filter((ex) => ex.food && Number(ex.grams) > 0).map((ex, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <span style={{ fontSize: 13, fontWeight: 700, color: "#555" }}>{ex.name || foodLookup[ex.food]?.name || ex.food} (fixed)</span>
+                <span style={{ fontSize: 20, fontWeight: 900, color: "#888" }}>{Math.round(Number(ex.grams))}g</span>
+              </div>
+            ))}
+            <button
+              onClick={() => {
+                onUpdate({
+                  solvedGrams: {
+                    protein: Math.round(result.proteinFoodGrams),
+                    carb: Math.round(result.carbFoodGrams),
+                    fat: Math.round(result.fatFoodGrams),
+                  },
+                  solvedAt: Date.now(),
+                });
+                setSavedKey(calcKey);
+              }}
+              style={{
+                marginTop: 6, background: savedKey === calcKey ? "#10B981" : "#fff",
+                color: savedKey === calcKey ? "#fff" : "#0a0a0a",
+                border: "1.5px solid #0a0a0a", borderRadius: 14, padding: "11px 20px",
+                fontSize: 13, fontWeight: 900, cursor: "pointer", fontFamily: "inherit",
+              }}
+            >
+              {savedKey === calcKey ? "Saved to plan ✓" : "Save meal to plan"}
+            </button>
+            <div style={{ fontSize: 10, fontWeight: 600, color: "#bbb", lineHeight: 1.4 }}>
+              Saving keeps these foods in your daily plan — it auto-logs with these gram amounts.
+            </div>
+          </div>
+        )}
+      </section>
+
       {ALL_ROLES.map((role) => (
         <MacroSection
           key={role}
@@ -204,8 +276,8 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
           onUpdateExtra={updateExtra}
           onRemoveExtra={removeExtra}
           allFoods={allFoods}
-          resultGrams={result && !result.error ? result[`${role}FoodGrams`] : undefined}
-          resultLabel={result && !result.error ? foodLookup[meal[`${role}Food`]]?.name : undefined}
+          resultGrams={fresh ? result[`${role}FoodGrams`] : undefined}
+          resultLabel={fresh ? foodLookup[meal[`${role}Food`]]?.name : undefined}
         />
       ))}
     </div>

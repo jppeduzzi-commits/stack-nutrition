@@ -12,7 +12,7 @@ import {
 import { loadPerson, rememberPerson } from "@/lib/person";
 import { dateKey, itemsFromMeal, shiftKey } from "@/lib/log";
 import { addMeal, defaultMeals, formatTime, hasFoods, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
-import { computeDailyTargets, computeMealTargets, solveMeal } from "@/lib/solver";
+import { calculateTargets, computeMealTargets, solveMeal } from "@/lib/solver";
 import { FOODS, FOOD_LOOKUP } from "@/lib/foods";
 import DashboardPage from "./DashboardPage";
 import StrategyPage from "./StrategyPage";
@@ -24,7 +24,7 @@ import Onboarding from "./Onboarding";
 import TabBar from "./TabBar";
 
 // New accounts start at zero -- targets are personal, so nothing is assumed.
-const DEFAULT_INPUTS = { calories: 0, bodyWeight: 0, lbm: 0, proteinRatio: 0, fatPct: 0, fiberG: 30 };
+const DEFAULT_INPUTS = { calories: 0, bodyWeight: 0, lbm: 0, bodyFatPct: "", lbmMode: "bf", phaseType: "cut", rateLbPerWeek: 1.0, activity: "moderate", proteinRatio: 0, fatPct: 0, fiberG: 30 };
 const DEFAULT_TARGETS = { calories: 0, proteinG: 0, fatG: 0, carbG: 0, fiberG: 30 };
 
 const DEFAULT_TRAINING_TIME = "18:00";
@@ -350,16 +350,9 @@ export default function App() {
   };
 
   const recalcTargets = (newInputs) => {
-    setInputs(newInputs);
-    setTargets(
-      computeDailyTargets({
-        calories: newInputs.calories,
-        lbm: newInputs.lbm,
-        proteinRatioPerLbLbm: newInputs.proteinRatio,
-        fatPctOfCalories: newInputs.fatPct,
-        fiberG: newInputs.fiberG ?? targets.fiberG ?? 30,
-      })
-    );
+    const calc = calculateTargets({ ...newInputs, fiberG: newInputs.fiberG ?? targets.fiberG ?? 30 });
+    setInputs({ ...newInputs, lbm: Math.round(calc.lbm * 10) / 10, calories: calc.calories });
+    setTargets(calc.targets);
   };
 
   // Shows the new meal list and saves whatever changed -- one edit can shift

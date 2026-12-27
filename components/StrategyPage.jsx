@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { MAX_MEALS, MEAL_NAMES, pctSum } from "@/lib/meals";
 import MacroBadge from "./MacroBadge";
+import TargetCalculator from "./TargetCalculator";
+import { calculateTargets } from "@/lib/solver";
 
 const card = {
   background: "#fff",
@@ -62,13 +64,12 @@ export default function StrategyPage({
   autoLog,
   onAutoLogChange,
 }) {
-  const [draft, setDraft] = useState(inputs);
+  const [draft, setDraft] = useState(() => ({
+    bodyFatPct: "", lbmMode: "bf", phaseType: "cut", rateLbPerWeek: 1.0, activity: "moderate",
+    ...inputs,
+  }));
   const [adjustOpen, setAdjustOpen] = useState(!targets.calories); // open until targets are set
 
-  const setField = (key) => (e) => {
-    const raw = e.target.value;
-    setDraft((d) => ({ ...d, [key]: raw === "" ? "" : Number(raw) }));
-  };
 
   const setTargetField = (key) => (e) => {
     const raw = e.target.value;
@@ -79,6 +80,13 @@ export default function StrategyPage({
   };
 
   const fmt = (n) => (Number.isFinite(n) ? Math.round(n * 10) / 10 : "—");
+  const calc = calculateTargets(draft);
+  const isManual =
+    calc.calories > 0 &&
+    (Math.abs(targets.calories - calc.targets.calories) > 1 ||
+      Math.abs(targets.proteinG - calc.targets.proteinG) > 1 ||
+      Math.abs(targets.carbG - calc.targets.carbG) > 1 ||
+      Math.abs(targets.fatG - calc.targets.fatG) > 1);
   const pctTotal = pctSum(meals);
   const pctOk = Math.abs(pctTotal - 100) < 0.05;
 
@@ -87,7 +95,11 @@ export default function StrategyPage({
       <section style={card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
           <div style={sectionLabel}>Daily targets</div>
-          <div style={{ fontSize: 13, fontWeight: 800, color: "#0a0a0a" }}>{Math.round(targets.calories)} kcal</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {isManual && <span style={{ fontSize: 9, fontWeight: 800, color: "#F59E0B", letterSpacing: "0.08em" }}>MANUAL</span>}
+            <input type="number" aria-label="Calories per day" value={Math.round(targets.calories)} onChange={setTargetField("calories")} onFocus={(e) => e.target.select()} style={{ ...inputStyle, width: 84, textAlign: "right" }} />
+            <span style={{ fontSize: 11, fontWeight: 800, color: "#888" }}>kcal</span>
+          </div>
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>
@@ -115,32 +127,33 @@ export default function StrategyPage({
 
         {adjustOpen && (
           <>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))", gap: 8, marginTop: 10 }}>
-              <MiniField label="Body wt (lb)" value={draft.bodyWeight} onChange={setField("bodyWeight")} />
-              <MiniField label="LBM (lb)" value={draft.lbm} onChange={setField("lbm")} />
-              <MiniField label="Protein (g/lb)" value={draft.proteinRatio} onChange={setField("proteinRatio")} step="0.1" />
-              <MiniField label="Fat (% cal)" value={draft.fatPct} onChange={setField("fatPct")} />
-              <MiniField label="Calories" value={draft.calories} onChange={setField("calories")} />
-              <MiniField label="Fiber (g)" value={draft.fiberG ?? 30} onChange={setField("fiberG")} />
+            <div style={{ marginTop: 10 }}>
+              <TargetCalculator draft={draft} onChange={setDraft} />
             </div>
             <button
               onClick={() => onRecalc(draft)}
+              disabled={!(calc.calories > 0)}
               style={{
                 marginTop: 10,
                 background: "#0a0a0a",
                 color: "#fff",
                 border: "none",
                 borderRadius: 16,
-                padding: "7px 16px",
-                fontSize: 11,
+                padding: "9px 18px",
+                fontSize: 12,
                 fontWeight: 800,
                 letterSpacing: "0.04em",
                 textTransform: "uppercase",
                 cursor: "pointer",
+                opacity: calc.calories > 0 ? 1 : 0.3,
               }}
             >
-              Recalculate
+              Calculate targets
             </button>
+            <div style={{ fontSize: 10, fontWeight: 600, color: "#bbb", marginTop: 6, lineHeight: 1.4 }}>
+              Applies the calculated numbers above. You can also type any target manually — it stays until you
+              calculate again.
+            </div>
           </>
         )}
       </section>
@@ -243,15 +256,6 @@ function MacroStat({ macro, value, onChange }) {
       </div>
       <input type="number" step="0.1" value={Math.round(value * 10) / 10} onChange={onChange} onFocus={(e) => e.target.select()} style={{ ...inputStyle, width: "100%" }} />
       <div style={{ fontSize: 9, fontWeight: 700, color: "#bbb", marginTop: 2 }}>g/day</div>
-    </div>
-  );
-}
-
-function MiniField({ label, value, onChange, step }) {
-  return (
-    <div>
-      <div style={{ fontSize: 9, fontWeight: 700, color: "#888", marginBottom: 3 }}>{label}</div>
-      <input type="number" step={step ?? "1"} value={value} onChange={onChange} onFocus={(e) => e.target.select()} style={{ ...inputStyle, width: "100%" }} />
     </div>
   );
 }

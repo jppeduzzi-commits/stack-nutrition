@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { computeDailyTargets } from "@/lib/solver";
+import { calculateTargets } from "@/lib/solver";
+import TargetCalculator from "./TargetCalculator";
 
 const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 14, padding: 16 };
 const label = { fontSize: 10, fontWeight: 800, color: "#bbb", letterSpacing: "0.1em", textTransform: "uppercase" };
@@ -11,23 +12,22 @@ const input = { width: "100%", border: "1.5px solid #e8e8e8", borderRadius: 8, p
 // Sensible defaults prefilled; everything editable later on Strategy.
 export default function Onboarding({ today, onDone, onSwitch }) {
   const [draft, setDraft] = useState({
-    bodyWeight: 215, lbm: 178, calories: 2400, proteinRatio: 1.0, fatPct: 25, fiberG: 30,
+    bodyWeight: 215, bodyFatPct: 17, lbm: 178, lbmMode: "bf", phaseType: "cut",
+    rateLbPerWeek: 1.7, activity: "moderate", proteinRatio: 1.0, fatPct: 25, fiberG: 30,
     goalWeight: 195, targetRate: 1.7, startDate: today,
   });
   const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.value === "" ? "" : e.target.type === "date" ? e.target.value : Number(e.target.value) }));
-  const targets = computeDailyTargets({
-    calories: Number(draft.calories) || 0,
-    lbm: Number(draft.lbm) || 0,
-    proteinRatioPerLbLbm: Number(draft.proteinRatio) || 0,
-    fatPctOfCalories: Number(draft.fatPct) || 0,
-    fiberG: Number(draft.fiberG) || 0,
-  });
+  const calc = calculateTargets(draft);
+  const targets = calc.targets;
   const valid = targets.calories > 0 && targets.proteinG > 0 && draft.startDate;
 
   const done = () =>
     onDone({
       inputs: {
-        calories: Number(draft.calories), bodyWeight: Number(draft.bodyWeight), lbm: Number(draft.lbm),
+        calories: calc.calories, bodyWeight: Number(draft.bodyWeight),
+        bodyFatPct: draft.bodyFatPct === "" ? "" : Number(draft.bodyFatPct),
+        lbm: Math.round(calc.lbm * 10) / 10, lbmMode: draft.lbmMode, phaseType: draft.phaseType,
+        rateLbPerWeek: Number(draft.rateLbPerWeek), activity: draft.activity,
         proteinRatio: Number(draft.proteinRatio), fatPct: Number(draft.fatPct), fiberG: Number(draft.fiberG),
       },
       targets,
@@ -53,16 +53,10 @@ export default function Onboarding({ today, onDone, onSwitch }) {
           Protein and fat stay fixed; carbs are the dial you adjust as the loss rate changes.
         </div>
         <div style={{ ...label, marginBottom: 8 }}>Daily targets</div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))", gap: 8 }}>
-          {field("Calories", "calories")}
-          {field("Body wt (lb)", "bodyWeight")}
-          {field("LBM (lb)", "lbm")}
-          {field("Protein (g/lb LBM)", "proteinRatio", "0.1")}
-          {field("Fat (% cal)", "fatPct")}
-          {field("Fiber (g)", "fiberG")}
-        </div>
-        <div style={{ fontSize: 14, fontWeight: 900, marginTop: 12 }}>
-          {Math.round(targets.calories)} cal · {Math.round(targets.proteinG)}P {Math.round(targets.carbG)}C {Math.round(targets.fatG)}F {Math.round(targets.fiberG)} fiber
+        <TargetCalculator draft={draft} onChange={setDraft} />
+        <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", marginTop: 8, lineHeight: 1.4 }}>
+          Not sure of your body fat? Estimate it — you can adjust everything later on Strategy, or type targets
+          manually there.
         </div>
       </section>
       <section style={card}>

@@ -1,0 +1,148 @@
+"use client";
+
+import { ACTIVITY_LEVELS, calculateTargets } from "@/lib/solver";
+
+const inputStyle = {
+  width: "100%",
+  border: "1.5px solid #e8e8e8",
+  borderRadius: 8,
+  padding: "6px 8px",
+  fontSize: 16, // below 16 iOS zooms the page on focus
+  fontWeight: 700,
+  color: "#0a0a0a",
+  outline: "none",
+  background: "#fff",
+};
+
+const PHASES = [
+  { key: "cut", label: "Cutting" },
+  { key: "maintain", label: "Maintaining" },
+  { key: "gain", label: "Gaining" },
+];
+
+function segBtn(active) {
+  return {
+    flex: 1,
+    padding: "8px 6px",
+    borderRadius: 10,
+    border: `1.5px solid ${active ? "#0a0a0a" : "#e8e8e8"}`,
+    background: active ? "#0a0a0a" : "#fff",
+    color: active ? "#fff" : "#0a0a0a",
+    fontSize: 12,
+    fontWeight: 800,
+    cursor: "pointer",
+    fontFamily: "inherit",
+  };
+}
+
+function Field({ label, value, onChange, step = "1", disabled, hint }) {
+  return (
+    <div>
+      <div style={{ fontSize: 9, fontWeight: 700, color: "#888", marginBottom: 3 }}>{label}</div>
+      <input
+        type="number"
+        step={step}
+        value={value ?? ""}
+        disabled={disabled}
+        onChange={onChange}
+        onFocus={(e) => e.target.select()}
+        style={{ ...inputStyle, opacity: disabled ? 0.55 : 1 }}
+      />
+      {hint && <div style={{ fontSize: 9, fontWeight: 600, color: "#bbb", marginTop: 2 }}>{hint}</div>}
+    </div>
+  );
+}
+
+// Shared calculator fields for Strategy and Onboarding. `draft` holds the
+// raw inputs; the preview shows exactly how the numbers are derived so the
+// baseline is never a black box. Applying is the parent's job (button).
+export default function TargetCalculator({ draft, onChange }) {
+  const set = (key) => (e) => {
+    const raw = e.target.value;
+    onChange({ ...draft, [key]: raw === "" ? "" : Number(raw) });
+  };
+  const calc = calculateTargets(draft);
+  const lbmMode = draft.lbmMode === "direct" ? "direct" : "bf";
+  const phaseType = calc.phaseType;
+  const t = calc.targets;
+  const fmt = (n) => (Number.isFinite(n) && n > 0 ? Math.round(n) : "—");
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", gap: 6 }}>
+        {PHASES.map((p) => (
+          <button key={p.key} onClick={() => onChange({ ...draft, phaseType: p.key })} style={segBtn(phaseType === p.key)}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))", gap: 8 }}>
+        <Field label="Body wt (lb)" value={draft.bodyWeight} onChange={set("bodyWeight")} />
+        {lbmMode === "bf" ? (
+          <Field
+            label="Body fat % (est.)"
+            value={draft.bodyFatPct ?? (calc.bodyFatPct ? Math.round(calc.bodyFatPct * 10) / 10 : "")}
+            onChange={set("bodyFatPct")}
+            step="0.5"
+            hint={calc.lbm > 0 ? `→ LBM ≈ ${fmt(calc.lbm)} lb` : "estimate is fine"}
+          />
+        ) : (
+          <Field label="LBM (lb)" value={draft.lbm} onChange={set("lbm")} hint={calc.bodyFatPct > 0 ? `≈ ${Math.round(calc.bodyFatPct * 10) / 10}% body fat` : undefined} />
+        )}
+        {phaseType !== "maintain" && (
+          <Field
+            label={phaseType === "cut" ? "Lose (lb/wk)" : "Gain (lb/wk)"}
+            value={draft.rateLbPerWeek}
+            onChange={set("rateLbPerWeek")}
+            step="0.1"
+          />
+        )}
+        <Field label="Protein (g/lb LBM)" value={draft.proteinRatio} onChange={set("proteinRatio")} step="0.1" />
+        <Field label="Fat (% cal)" value={draft.fatPct} onChange={set("fatPct")} />
+        <Field label="Fiber (g)" value={draft.fiberG ?? 30} onChange={set("fiberG")} />
+      </div>
+
+      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        <button
+          onClick={() => onChange({ ...draft, lbmMode: lbmMode === "bf" ? "direct" : "bf", lbm: lbmMode === "bf" && calc.lbm > 0 ? Math.round(calc.lbm) : draft.lbm })}
+          style={{ background: "none", border: "none", padding: 0, fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit" }}
+        >
+          {lbmMode === "bf" ? "Know your LBM? Enter it directly" : "Use body fat % instead"}
+        </button>
+        <div style={{ flex: 1 }} />
+        <select
+          aria-label="Activity level"
+          value={calc.activity.key}
+          onChange={(e) => onChange({ ...draft, activity: e.target.value })}
+          style={{ ...inputStyle, width: "auto", fontSize: 12, padding: "6px 8px" }}
+        >
+          {ACTIVITY_LEVELS.map((a) => (
+            <option key={a.key} value={a.key}>
+              {a.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div style={{ background: "#fafafa", border: "1.5px solid #e8e8e8", borderRadius: 10, padding: "10px 12px", fontSize: 12, fontWeight: 600, color: "#555", lineHeight: 1.6 }}>
+        {calc.lbm > 0 ? (
+          <>
+            LBM ≈ <b>{fmt(calc.lbm)} lb</b> · BMR ≈ {fmt(calc.bmr)} cal (370 + 21.6 × LBM in kg) · maintenance ≈{" "}
+            <b>{fmt(calc.maintenance)} cal</b> (× {calc.activity.mult} activity)
+            {phaseType !== "maintain" && (
+              <>
+                {" "}· {phaseType === "cut" ? "deficit" : "surplus"} {fmt(Math.abs(calc.adjustment))} cal for {calc.rateLbPerWeek} lb/wk
+              </>
+            )}
+            <div style={{ fontSize: 14, fontWeight: 900, color: "#0a0a0a", marginTop: 4 }}>
+              = {fmt(t.calories)} cal · {fmt(t.proteinG)}P {fmt(t.carbG)}C {fmt(t.fatG)}F {fmt(t.fiberG)} fiber
+            </div>
+          </>
+        ) : (
+          "Enter body weight and a body-fat estimate (or LBM) to calculate your baseline."
+        )}
+      </div>
+    </div>
+  );
+}

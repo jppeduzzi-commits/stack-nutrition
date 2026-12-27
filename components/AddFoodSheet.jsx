@@ -8,7 +8,7 @@
 // commits them all to the meal at once. Tapping a food name opens its
 // detail: macros, impact on today's targets, unit + quantity.
 import { useEffect, useRef, useState } from "react";
-import { curatedMatchForName, matchesQuery, rankFoods } from "@/lib/foods";
+import { curatedMatchForName, dedupeFoods, matchesQuery, rankFoods } from "@/lib/foods";
 import { makeItem, sumItems } from "@/lib/log";
 import { candidateKcal, historyMatches, latestFoods, picksForMeal } from "@/lib/picks";
 import BarcodeLookup from "./BarcodeLookup";
@@ -56,13 +56,13 @@ export default function AddFoodSheet({
   const hist = q ? historyMatches(days, q) : [];
   const seen = new Set(hist.map((c) => String(c.food).toLowerCase()));
   const common = q
-    ? rankFoods(allFoods.filter((f) => matchesQuery(f.name, q) && !seen.has(String(f.id).toLowerCase())), q).slice(0, 12)
+    ? dedupeFoods(rankFoods(allFoods.filter((f) => matchesQuery(f.name, q) && !seen.has(String(f.id).toLowerCase())), q)).slice(0, 12)
         .map((f) => ({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros || null, servingSizeG: f.serving || 100, unit: f.unit || null, sizes: f.sizes || null }))
     : [];
   common.forEach((c) => seen.add(String(c.name).toLowerCase()));
-  const branded = q.length < 2 ? [] : rankFoods(remote, q)
+  const branded = q.length < 2 ? [] : dedupeFoods(rankFoods(remote, q))
     .filter((f) => !seen.has(String(f.name).toLowerCase()))
-    .slice(0, 12)
+    .slice(0, 8)
     .map((f) => {
       const borrowed = !(Number(f.fi) > 0) ? curatedMatchForName(f.name, allFoods) : null;
       return { food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || borrowed?.fi || 0, servingSizeG: f.servingSizeG || 100, servingLabel: f.servingLabel || null };

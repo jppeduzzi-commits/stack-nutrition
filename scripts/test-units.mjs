@@ -6,3 +6,7 @@ assert.equal(formatUnitAmount({serving:44,unit:"tortilla"},88),"2 tortillas");
 assert.equal(formatUnitAmount({serving:30,unit:"scoop"},60),"2 scoops");
 assert.equal(formatUnitAmount({serving:40,unit:"serving"},80),"");
 console.log("units ok");
+import { itemUnitLabel } from "../lib/units.js";
+assert.equal(itemUnitLabel({name:"Hero Flour Tortillas",grams:88},{}),"2 tortillas");
+assert.equal(itemUnitLabel({name:"Transparent Labs Whey Protein",grams:60},{}),"2 scoops");
+assert.equal(itemUnitLabel({name:"Banana, raw",grams:118},{}),"1 medium banana");

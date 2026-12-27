@@ -518,12 +518,20 @@ export default function App() {
     : null;
   // Any change to this day's foods, meal shares/times, or targets since
   // the last calculation marks the day stale.
-  const currentCalcKey = JSON.stringify([
+  const makeCalcKey = (entries) => JSON.stringify([
     date, dayTargets, effectiveTrainingTime, carbTiming,
     meals.map((m) => [m.id, m.name, m.time, m.pctOfDay, m.locked]),
-    solverInput.entries.map((e) => [e.id, e.items.map((i) => [i.id, i.foodId, i.grams])]),
+    entries.map((e) => [e.id, e.items.map((i) => [i.id, i.foodId, i.grams])]),
   ]);
+  const currentCalcKey = makeCalcKey(solverInput.entries);
   const calcStale = !!daySolution && calcKey !== currentCalcKey;
+
+  // Undo banner auto-dismisses so it never sits over the bottom nav.
+  useEffect(() => {
+    if (!lastDeleted) return;
+    const t = setTimeout(() => setLastDeleted(null), 6000);
+    return () => clearTimeout(t);
+  }, [lastDeleted]);
 
   const openPerson = async (p) => {
     await withTimeout(fbOpenPerson(p, uid));
@@ -587,7 +595,10 @@ export default function App() {
   const calculateDay = async () => {
     if (!daySolution || date < today) return;
     const updated = solvedDayEntries(daysRef.current[date], meals, daySolution, foodLookup);
-    setCalcKey(currentCalcKey);
+    // Key must reflect the NEW grams, else the day instantly looks stale
+    // again and the button keeps saying "changes pending".
+    const updatedById = Object.fromEntries(updated.map((e) => [e.id, e]));
+    setCalcKey(makeCalcKey(solverInput.entries.map((e) => updatedById[e.id] || e)));
     if (!updated.length) return;
     const beforeEntries = Object.fromEntries(
       updated.map((e) => [e.id, daysRef.current[date]?.entries?.[e.id] || null])

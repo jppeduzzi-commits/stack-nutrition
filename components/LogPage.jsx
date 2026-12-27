@@ -261,9 +261,7 @@ export default function LogPage({
                 </div>
               )}
               {daySolution && !daySolution.exact && daySolution.suggestion && (
-                <div style={{ background: "#fffbeb", borderRadius: 10, padding: "9px 12px", fontSize: 12, fontWeight: 700, color: "#555", lineHeight: 1.55, marginTop: 8 }}>
-                  {daySolution.suggestion}
-                </div>
+                <SuggestionNote text={daySolution.suggestion} />
               )}
               {calcStale && daySolution && (
                 <div style={{ fontSize: 11, fontWeight: 700, color: "#F59E0B", marginTop: 6, textAlign: "center" }}>
@@ -1403,5 +1401,18 @@ function GramsField({ grams, name, onCommit }) {
     <input type="number" inputMode="decimal" min="0" value={v} aria-label={`Grams of ${name}`} style={gramsInput}
       onFocus={(e) => e.target.select()}
       onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />
+  );
+}
+
+// Solver suggestion collapsed to one line; tap to expand the detail.
+function SuggestionNote({ text }) {
+  const [open, setOpen] = useState(false);
+  const first = String(text).split(/(?<=[.!?])\s+/)[0] || text;
+  const long = text.length > first.length + 4;
+  return (
+    <button type="button" aria-expanded={open} onClick={() => long && setOpen((v) => !v)}
+      style={{ display: "block", width: "100%", textAlign: "left", background: "#fffbeb", border: "none", borderRadius: 10, padding: "8px 12px", fontSize: 12, fontWeight: 700, color: "#555", lineHeight: 1.45, marginTop: 8, cursor: long ? "pointer" : "default", fontFamily: "inherit", whiteSpace: open ? "normal" : "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+      {open ? text : first}{long ? (open ? "  ▾" : "  … more ▸") : ""}
+    </button>
   );
 }

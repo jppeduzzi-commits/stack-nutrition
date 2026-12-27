@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { curatedMatchForName, foodSizesLabel, matchesQuery, rankFoods } from "@/lib/foods";
+import { curatedMatchForName, dedupeFoods, foodSizesLabel, matchesQuery, rankFoods } from "@/lib/foods";
 import { formatUnitAmount } from "@/lib/units";
 
 const inputStyle = {
@@ -101,7 +101,7 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
   // those). Local/curated section already renders before branded.
   const localMatches = q ? dedupe(rankFoods(localList.filter((f) => matchesQuery(f.name, q)), q)).slice(0, MAX_LOCAL) : [];
 
-  const remoteMatches = q.length < 2 ? [] : dedupe(rankFoods(remoteResults, q));
+  const remoteMatches = q.length < 2 ? [] : dedupe(dedupeFoods(rankFoods(remoteResults, q))).slice(0, 8);
 
   const pickLocal = (food) => {
     // Carries its own macros too, so it fully replaces a branded pick's values.

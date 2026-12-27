@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { foodSizesLabel, matchesQuery, rankFoods } from "@/lib/foods";
+import { dedupeFoods, foodSizesLabel, matchesQuery, rankFoods } from "@/lib/foods";
 
 const inputStyle = {
   width: "100%",
@@ -54,7 +54,7 @@ export default function FoodSearch({ list, value, onChange, placeholder }) {
   // Dedupe by normalized name (curated + USDA can carry the same food,
   // e.g. two "Strawberries, raw"); best-ranked occurrence wins.
   const seen = new Set();
-  const matches = (q ? rankFoods(list.filter((f) => matchesQuery(f.name, q)), q) : list)
+  const matches = (q ? dedupeFoods(rankFoods(list.filter((f) => matchesQuery(f.name, q)), q)) : list)
     .filter((f) => {
       const key = String(f.name || "").trim().toLowerCase();
       if (seen.has(f.id) || seen.has(key)) return false;

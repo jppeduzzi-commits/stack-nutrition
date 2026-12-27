@@ -7,7 +7,7 @@
     "build": "node scripts/fetch-food-db.mjs && next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test scripts/test-meals-experience.mjs scripts/test-phase-barcode.mjs scripts/test-picks.mjs scripts/test-units.mjs"
+    "test": "node --test scripts/test-meals-experience.mjs scripts/test-phase-barcode.mjs scripts/test-picks.mjs scripts/test-units.mjs scripts/test-type-meal.mjs"
   },
   "dependencies": {
     "@zxing/browser": "^0.2.1",

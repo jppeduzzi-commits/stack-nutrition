@@ -5,6 +5,7 @@ import { formatTime, MAX_MEALS, moveMeal, nameForTime, pctSum } from "@/lib/meal
 import BarcodeLookup from "./BarcodeLookup";
 import { dayEntries, formatKey, makeItem, mealCopyOptions, newId, parseKey, shiftKey, sumItems } from "@/lib/log";
 import AddFoodSheet from "./AddFoodSheet";
+import TypeMeal from "./TypeMeal";
 import ExtraFoodSearch from "./ExtraFoodSearch";
 import MacroSummary from "./MacroSummary";
 import { itemUnitLabel } from "@/lib/units";
@@ -686,6 +687,13 @@ function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, on
     setMode(null);
   };
 
+  const addTyped = (rows) => {
+    const items = rows.map(({ food, grams }) => makeItem({ ...food, estimated: true }, grams));
+    if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, ...items] });
+    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items });
+    setMode(null);
+  };
+
   const saveCurrentAsRecipe = () => {
     const items = section?.entry?.items || [];
     if (!items.length) { window.alert(`${meal.name} has no foods to save yet.`); return; }
@@ -693,7 +701,7 @@ function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, on
     if (name?.trim()) onSaveRecipe({ id: newId("recipe"), name: name.trim(), items: items.map((i) => ({ ...i, id: newId("item") })) });
   };
 
-  const modes = [["barcode", "Barcode"], ["custom", "Custom"], ["quick", "Quick add"], ["recipes", "Recipes"]];
+  const modes = [["type", "✎ Type a meal"], ["barcode", "Barcode"], ["custom", "Custom"], ["quick", "Quick add"], ["recipes", "Recipes"]];
   return (
     <section style={{ ...card, padding: "6px 10px" }} aria-label="Add food actions">
       <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "nowrap", overflowX: "auto", paddingBottom: 2 }}>
@@ -712,6 +720,7 @@ function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, on
           <div style={{ fontSize: 11, fontWeight: 600, color: "#999", marginTop: 4 }}>Picked foods are added to {meal.name} on this day. Calculate day sets their gram amounts.</div>
         </div>
       )}
+      {mode === "type" && <TypeMeal mealName={meal.name} allFoods={allFoods} onAdd={addTyped} />}
       {mode === "barcode" && (
         <div style={{ marginTop: 10 }}>
           <BarcodeLookup
@@ -1095,7 +1104,7 @@ function FoodRow({ item, foodLookup, onGrams, onRemove }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "3px 0", borderTop: "1px solid #f5f5f5" }}>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}</div>
+        <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}{item.estimated ? <span style={{ fontSize: 9, fontWeight: 900, color: "#B45309", background: "#FEF3C7", borderRadius: 999, padding: "1px 6px", marginLeft: 5, verticalAlign: 1 }}>EST.</span> : null}</div>
         <div style={{ fontSize: 10, fontWeight: 600, color: "#aaa" }}>{macroLine(t)}</div>
       </div>
       {unit && <span style={{ fontSize: 13, fontWeight: 900, whiteSpace: "nowrap" }}>{unit}</span>}

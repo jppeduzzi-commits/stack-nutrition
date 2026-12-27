@@ -17,7 +17,7 @@ const remainingText = (diff, unit) =>
 // Readable nutrition banner shared by Dashboard and Food Log. Every
 // remaining/over number is labeled with what it refers to -- never a bare
 // "8 over".
-export default function MacroSummary({ totals, targets, planned = false, title = null }) {
+export default function MacroSummary({ totals, targets, title = null }) {
   const [view, setView] = useState("totals"); // totals | remaining
   const cal = Math.max(0, Number(targets.calories) || 0);
   const kcal = Math.max(0, Number(totals.kcal) || 0);
@@ -39,7 +39,7 @@ export default function MacroSummary({ totals, targets, planned = false, title =
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: 12, fontWeight: 800, color: "#888" }}>
-            {view === "remaining" ? (left >= 0 ? "Calories remaining" : "Calories over target") : planned ? "Calories planned" : "Calories eaten"}
+            {view === "remaining" ? (left >= 0 ? "Calories remaining" : "Calories over target") : "Calories eaten"}
           </div>
           <div style={{ fontSize: 34, lineHeight: 1.05, fontWeight: 900, letterSpacing: "-0.02em" }}>
             {(view === "remaining" ? Math.abs(left) : r(kcal)).toLocaleString()}

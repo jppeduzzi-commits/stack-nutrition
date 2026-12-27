@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 // Manual barcode entry remains the always-works fallback.
 // Result is handed back as a custom-food-shaped object (macros per gram)
 // so packaged foods -- a specific high-fiber tortilla, a protein bar --
-// enter the plan with real label data instead of a generic guess.
+// enter the log with real label data instead of a generic guess.
 export default function BarcodeLookup({ onFood }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);

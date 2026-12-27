@@ -141,7 +141,7 @@ export default function Onboarding({ today, onDone, onSwitch }) {
       <section style={card}>
         <div style={{ fontSize: 24, fontWeight: 900, marginBottom: 6 }}>Pick your goal</div>
         <div style={{ fontSize: 13, fontWeight: 600, color: "#888", lineHeight: 1.5, marginBottom: 14 }}>
-          Daily targets first — then build your meals once. Each morning, copy yesterday or log your plan with one tap.
+          Daily targets first — then add your meals on the Food Log. Each morning, copy yesterday&rsquo;s meals with one tap.
           Protein and fat stay fixed; carbs are the dial you adjust as your rate changes.
           Pick the style that sounds like you below and protein/fat set themselves — no need to know the numbers.
         </div>

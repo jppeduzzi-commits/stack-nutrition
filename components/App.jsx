@@ -5,14 +5,14 @@ import { signInAnonymously, onAuthStateChanged } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import {
   fbPersonExists, fbOpenPerson, fbLoadPerson, fbSavePerson, fbLoadMeals, fbSaveMeal, fbDeleteMeal,
-  fbLoadRecentDays, fbLoadDay, fbSaveEntry, fbDeleteEntry, fbDeletePerson, fbSaveDayFields,
+  fbLoadRecentDays, fbLoadDay, fbSaveEntry, fbDeleteEntry, fbDeletePerson,
   fbLoadWeights, fbSaveWeight, fbDeleteWeight,
   fbLoadSteps, fbSaveSteps, fbDeleteSteps, fbLoadPhotos, fbSavePhoto, fbDeletePhoto, withTimeout,
 } from "@/lib/db";
 import { loadPerson, rememberPerson } from "@/lib/person";
-import { applyUndoToDay, copyItems, dateKey, itemsFromMeal, mealCopyOptions, newId, shiftKey, undoSnapshot, undoSnapshotMulti } from "@/lib/log";
-import { addMeal, defaultMeals, hasFoods, inferTrainingTime, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
-import { calculateTargets, computeMealTargets, solveMeal, solveDay } from "@/lib/solver";
+import { applyUndoToDay, copyItems, dateKey, daySolverInput, mealCopyOptions, newId, shiftKey, solvedDayEntries, undoSnapshot, undoSnapshotMulti } from "@/lib/log";
+import { addMeal, defaultMeals, inferTrainingTime, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
+import { calculateTargets, solveDay } from "@/lib/solver";
 import { FOODS, FOOD_LOOKUP } from "@/lib/foods";
 import DashboardPage from "./DashboardPage";
 import StrategyPage from "./StrategyPage";
@@ -63,7 +63,7 @@ const cleanFood = (f) =>
 const cleanDay = (d) =>
   d && typeof d === "object"
     ? {
-        ...d,
+        ...(({ planSkipped, ...rest }) => rest)(d),
         // The map key is authoritative: older entries may carry a missing
         // or mismatched id field, which made Remove silently target a
         // non-existent entry. Item ids get the same treatment so removing
@@ -79,10 +79,12 @@ const cleanDay = (d) =>
                 seen.add(id);
                 return { ...it, id };
               });
-              return [key, { ...e, id: key, items }];
+              // Legacy plan/edited flags are dropped: an entry is just
+              // foods logged on that day, however they got there.
+              const { plan, edited, ...rest } = e;
+              return [key, { ...rest, id: key, items }];
             })
         ),
-        planSkipped: d.planSkipped && typeof d.planSkipped === "object" ? d.planSkipped : {},
         targets: d.targets ? cleanTargets(d.targets) : undefined,
       }
     : d;
@@ -141,14 +143,14 @@ export default function App() {
   const [photos, setPhotos] = useState({}); // date → compressed data URL
   const [phase, setPhase] = useState(null); // { startDate, startWeight, goalWeight, targetRate }
   const [customFoods, setCustomFoods] = useState([]);
-  const [savedMeals, setSavedMeals] = useState([]); // templates: { id, name, items }
+  const [savedMeals, setSavedMeals] = useState([]); // recipes: { id, name, items }
   const [today, setToday] = useState(() => dateKey());
   const [date, setDate] = useState(() => dateKey());
   const [focusMealId, setFocusMealId] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [logReturn, setLogReturn] = useState(null); // { tab, label } when Food Log was opened from elsewhere
   const [calcKey, setCalcKey] = useState(null); // foods+targets hash at last Calculate day
-  const [lastDeleted, setLastDeleted] = useState(null); // undoSnapshot: exact prior entry state (beforeEntry null = preview)
+  const [lastDeleted, setLastDeleted] = useState(null); // undoSnapshot: exact prior entry state
   // "Log today" accountability prompt: dismissed for the rest of that day,
   // remembered across reloads so it never nags twice in one day.
   const [promptDismissedFor, setPromptDismissedFor] = useState(() => {
@@ -221,7 +223,8 @@ export default function App() {
           // drag (which may leave some meals' positions unchanged, and
           // therefore unsaved) can't be undone by the next load
           // re-deriving order from times.
-          if (savedMeals.some((m) => m.order == null || m.order === ""))
+          if (savedMeals.some((m) => m.order == null || m.order === "" ||
+              m.proteinFood || m.carbFood || m.fatFood || m.extras?.length || m.solvedGrams))
             saveAll(upgraded.map((m) => fbSaveMeal(personId, m)));
         } else {
           // Nothing saved yet -- seed a starting point rather than "0 meals".
@@ -391,83 +394,45 @@ export default function App() {
       return { ...prev, [d]: { ...(prev[d] || { date: d }), targets: dayTargets, entries } };
     });
 
-  // Show it right away, put it back if the save fails.
-  const saveEntry = async (entry, undo) => {
+  // Show it right away, put it back if the save fails. An entry is just
+  // foods logged on that day; editing it changes that day only.
+  const saveEntry = async (entry) => {
     const before = days[date]?.entries?.[entry.id];
-    const prevSkipped = days[date]?.planSkipped || {};
-    // Hand-editing a plan entry makes it an exception for that day.
-    if (entry.plan && before && JSON.stringify(before.items) !== JSON.stringify(entry.items)) entry = { ...entry, edited: true };
-    setEntry(date, entry.id, entry);
-    if (!(await save(fbSaveEntry(personId, date, dayTargets, entry)))) return setEntry(date, entry.id, before);
-    // Editing a not-yet-materialized plan preview: Undo must revert to
-    // no entry at all (beforeEntry null), not save the preview as a
-    // logged meal. Snapshot whatever was there before this edit.
-    if (undo?.undoEntry) setLastDeleted(undoSnapshot(date, entry.id, before || null, prevSkipped, undo.label || undo.undoEntry.name));
+    const { plan, edited, ...clean } = entry;
+    setEntry(date, clean.id, clean);
+    if (!(await save(fbSaveEntry(personId, date, dayTargets, clean)))) setEntry(date, clean.id, before);
   };
-  // Remove a plan meal from one day (today/future preview included)
-  // without touching the plan: planSkipped remembers the exception and
-  // Undo restores the meal. Past days are never skipped this way.
-  const skipMeal = async (meal, previewEntry) => {
-    const prevSkipped = days[date]?.planSkipped || {};
-    const planSkipped = { ...prevSkipped, [meal.id]: true };
-    setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped } }));
-    if (await save(fbSaveDayFields(personId, date, { planSkipped }))) {
-      if (previewEntry) setLastDeleted(undoSnapshot(date, previewEntry.id, days[date]?.entries?.[previewEntry.id] || null, prevSkipped, meal.name));
-    } else {
-      setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped: prevSkipped } }));
-    }
-  };
-  const restoreMeal = async (mealId) => {
-    const prevSkipped = days[date]?.planSkipped || {};
-    const planSkipped = { ...prevSkipped };
-    delete planSkipped[mealId];
-    setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped } }));
-    if (!(await save(fbSaveDayFields(personId, date, { planSkipped })))) {
-      setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped: prevSkipped } }));
-    }
-  };
+  // Delete a meal from this day. That is the only meaning of delete:
+  // the meal slot itself is daily layout and stays unless removed from
+  // the layout in Edit / Settings.
   const deleteEntry = async (id, label) => {
     const before = days[date]?.entries?.[id];
-    const prevSkipped = days[date]?.planSkipped || {};
     setEntry(date, id, null);
     const ok = await save(fbDeleteEntry(personId, date, id));
     if (!ok) return setEntry(date, id, before);
-    if (before) setLastDeleted(undoSnapshot(date, id, before, prevSkipped, label || before.name));
-    // Deleting a plan meal is an exception for that day only.
-    if (before?.plan && before.mealId) {
-      const planSkipped = { ...prevSkipped, [before.mealId]: true };
-      setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped } }));
-      save(fbSaveDayFields(personId, date, { planSkipped }));
-    }
+    if (before) setLastDeleted(undoSnapshot(date, id, before, label || before.name));
   };
-  // Removing one food from an entry (grouped meal or single ungrouped
-  // food alike) is undoable: the snapshot keeps the whole original
-  // entry, so Undo restores it exactly, plan flags included.
+  // Removing one food from an entry is undoable: the snapshot keeps the
+  // whole original entry, so Undo restores it exactly.
   const removeEntryItem = async (entryId, itemId) => {
     const before = days[date]?.entries?.[entryId];
     if (!before) return;
     const item = before.items.find((i) => i.id === itemId);
     if (!item) return;
     if (before.items.length <= 1) return deleteEntry(entryId, item.name);
-    const prevSkipped = days[date]?.planSkipped || {};
-    // Hand-editing a plan entry makes it an exception for that day.
-    const next = { ...before, items: before.items.filter((i) => i.id !== itemId), ...(before.plan ? { edited: true } : {}) };
+    const next = { ...before, items: before.items.filter((i) => i.id !== itemId) };
     setEntry(date, entryId, next);
     if (!(await save(fbSaveEntry(personId, date, dayTargets, next)))) return setEntry(date, entryId, before);
-    setLastDeleted(undoSnapshot(date, entryId, before, prevSkipped, item.name));
+    setLastDeleted(undoSnapshot(date, entryId, before, item.name));
   };
   const undoDelete = async () => {
     if (!lastDeleted) return;
     const snapshot = lastDeleted;
-    const { date: d, planSkipped } = snapshot;
     setLastDeleted(null);
-    // Restore the exact prior state: an entry that existed comes back
-    // with its original flags; a plan preview goes back to no entry at
-    // all, so nothing counts as eaten and no EDITED flag remains. A
-    // multi-entry snapshot (copy from yesterday) restores every slot.
-    // A multi-day copy snapshot carries every touched date; undo all of
+    // Restore the exact prior state of every touched entry slot. A
+    // multi-day copy snapshot carries every touched date; undo all of
     // them together. Single-day snapshots keep the original shape.
-    const touched = snapshot.days || { [d]: { beforeEntries: snapshot.beforeEntries, beforeEntry: snapshot.beforeEntry, entryId: snapshot.entryId, planSkipped } };
+    const touched = snapshot.days || { [snapshot.date]: { beforeEntries: snapshot.beforeEntries, beforeEntry: snapshot.beforeEntry, entryId: snapshot.entryId } };
     setDays((prev) => {
       const next = { ...prev };
       for (const [dayKey, snap] of Object.entries(touched))
@@ -481,7 +446,6 @@ export default function App() {
         before ? fbSaveEntry(personId, dayKey, dayTargetsFor, before) : fbDeleteEntry(personId, dayKey, id);
       if (snap.beforeEntries) writes.push(...Object.entries(snap.beforeEntries).map(([id, before]) => restore(id, before)));
       else writes.push(restore(snap.entryId, snap.beforeEntry));
-      writes.push(fbSaveDayFields(personId, dayKey, { planSkipped: snap.planSkipped || {} }));
     }
     await saveAll(writes);
   };
@@ -538,27 +502,23 @@ export default function App() {
   // drives both the Settings toggle and the Food Log toggle.
   const trainingInfo = inferTrainingTime(meals, trainingTime);
   const effectiveTrainingTime = trainingInfo.time;
-  const mealTargetsList = computeMealTargets(meals, targets, { trainingTime: effectiveTrainingTime, carbTiming });
-  // Whole day solved together so meals rebalance to hit daily targets
-  // instead of each meal coming up short in isolation.
-  const daySolution = targets.calories > 0 && meals.some(hasFoods)
-    ? solveDay(meals, targets, foodLookup, { trainingTime: effectiveTrainingTime, carbTiming })
+  // Calculate day solves gram amounts for the foods already logged on
+  // the viewed day -- and nothing else. An empty day has no solution,
+  // so Calculate can never add meals or foods to a day. Copy meals is
+  // the only way meals move between days.
+  const solverInput = daySolverInput(days[date], meals, foodLookup);
+  const dayHasFood = solverInput.entries.length > 0;
+  const daySolution = targets.calories > 0 && dayHasFood
+    ? solveDay(solverInput.meals, dayTargets, foodLookup, { trainingTime: effectiveTrainingTime, carbTiming })
     : null;
-  // One Calculate day button: any change to foods, meal shares/times, or
-  // targets since the last calculation marks the day stale. Toggling
-  // carb timing (here or in Settings) re-solves immediately as a preview
-  // and lands here as "changes pending" until Calculate day persists it.
+  // Any change to this day's foods, meal shares/times, or targets since
+  // the last calculation marks the day stale.
   const currentCalcKey = JSON.stringify([
-    targets, effectiveTrainingTime, carbTiming,
-    meals.map((m) => [m.id, m.name, m.time, m.pctOfDay, m.locked, m.proteinFood, m.carbFood, m.fatFood,
-      (m.extras || []).map((e) => [e.food, e.locked ? e.grams : null, !!e.locked])]),
+    date, dayTargets, effectiveTrainingTime, carbTiming,
+    meals.map((m) => [m.id, m.name, m.time, m.pctOfDay, m.locked]),
+    solverInput.entries.map((e) => [e.id, e.items.map((i) => [i.id, i.foodId, i.grams])]),
   ]);
   const calcStale = !!daySolution && calcKey !== currentCalcKey;
-
-  // Meal templates are only a starting point: nothing logs itself.
-  // Days start empty; Copy from yesterday, Use plan, or Calculate day
-  // logs meals explicitly for the viewed day only.
-  const planItems = meals.map((m, i) => itemsFromMeal(m, daySolution?.meals?.[i] || solveMeal(m, null, foodLookup, mealTargetsList[i]), foodLookup));
 
   const openPerson = async (p) => {
     await withTimeout(fbOpenPerson(p, uid));
@@ -596,86 +556,46 @@ export default function App() {
   const updateMeal = (id, patch) => applyMeals(meals.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   const removeLastMeal = () => {
     const last = meals[meals.length - 1];
-    if (hasFoods(last) && !window.confirm(`Remove ${last.name} and the foods in it?`)) return;
+    if (!window.confirm(`Remove ${last.name} from your daily meals? Foods already logged under it stay in your history.`)) return;
     deleteMeal(last);
   };
-  // Delete a meal from the plan entirely: the template goes, untouched
-  // plan entries for today/future days go with it, past days keep the
-  // history they logged.
+  // Remove a meal slot from the daily layout. Logged entries are never
+  // touched: foods logged under that meal stay on their days (shown as
+  // their own section), past and future alike.
   const deleteMeal = (meal) => {
     applyMeals(removeMeal(meals, meal.id));
-    const writes = [];
-    const nextDays = { ...daysRef.current };
-    let changed = false;
-    for (const [d, day] of Object.entries(nextDays)) {
-      if (!day || d < today) continue;
-      const entries = { ...(day.entries || {}) };
-      let dayChanged = false;
-      for (const e of Object.values(entries)) {
-        if (e.mealId === meal.id && e.plan && !e.edited) {
-          delete entries[e.id];
-          writes.push(fbDeleteEntry(personId, d, e.id));
-          dayChanged = true;
-        }
-      }
-      if (dayChanged) { nextDays[d] = { ...day, entries }; changed = true; }
-    }
-    if (changed) { setDays(nextDays); saveAll(writes); }
   };
   const openMeal = (id) => {
     setFocusMealId(id);
     setLogReturn({ tab: "strategy", label: "Settings" });
     setActiveTab("log");
   };
-  const calculateDay = () => {
+  // Recalculate gram amounts for the foods already on the viewed day.
+  // Same entries, same items -- only grams change. Empty day: no-op.
+  const calculateDay = async () => {
     if (!daySolution || date < today) return;
-    applyMeals(meals.map((m, i) => {
-      const r = daySolution.meals?.[i];
-      if (!r || r.error) return m;
-      return {
-        ...m,
-        extras: (m.extras || []).map((ex, idx) => {
-          const solved = (r.foods || []).find((f) => f.extraIndex === idx);
-          return solved ? { ...ex, grams: Math.round(solved.grams) } : ex;
-        }),
-        solvedGrams: { protein: Math.round(r.proteinFoodGrams), carb: Math.round(r.carbFoodGrams), fat: Math.round(r.fatFoodGrams) },
-        solvedAt: Date.now(),
-      };
-    }));
+    const updated = solvedDayEntries(daysRef.current[date], meals, daySolution, foodLookup);
     setCalcKey(currentCalcKey);
-    // Materialize the viewed day (today or a future planning day) from
-    // the solution. Exceptions win: skipped, hand-edited, and manually
-    // logged meals are left exactly as they are.
-    const day = daysRef.current[date];
-    const entries = { ...(day?.entries || {}) };
-    const writes = [];
-    meals.forEach((m, i) => {
-      const items = planItems[i];
-      if (!items || day?.planSkipped?.[m.id]) return;
-      const existing = Object.values(entries).find((e) => e.mealId === m.id && e.plan) ||
-        Object.values(entries).find((e) => e.mealId === m.id);
-      if (existing && (!existing.plan || existing.edited)) return;
-      const entry = {
-        id: existing?.id || `plan_${m.id}`,
-        name: m.name, mealId: m.id, plan: true,
-        loggedAt: existing?.loggedAt || Date.now(),
-        items: items.map((it, idx) => ({ ...it, id: `${m.id}_${idx}_${it.foodId || it.name}` })),
-      };
-      if (JSON.stringify(existing?.items) !== JSON.stringify(entry.items) || existing?.name !== entry.name) {
-        entries[entry.id] = entry;
-        writes.push(fbSaveEntry(personId, date, targets, entry));
-      }
+    if (!updated.length) return;
+    const beforeEntries = Object.fromEntries(
+      updated.map((e) => [e.id, daysRef.current[date]?.entries?.[e.id] || null])
+    );
+    setDays((prev) => {
+      const entries = { ...(prev[date]?.entries || {}) };
+      for (const e of updated) entries[e.id] = e;
+      return { ...prev, [date]: { ...(prev[date] || { date }), targets: dayTargets, entries } };
     });
-    if (writes.length) {
-      setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), targets, entries } }));
-      saveAll(writes);
+    if (await saveAll(updated.map((e) => fbSaveEntry(personId, date, dayTargets, e)))) {
+      setLastDeleted(undoSnapshotMulti(date, beforeEntries, "calculated grams", "Calculated gram amounts for this day."));
+    } else {
+      setDays((prev) => ({ ...prev, [date]: applyUndoToDay(prev[date], { date, beforeEntries }) }));
     }
   };
   // Copy selected meals from the day before the viewed day into the same
   // meal slots on the viewed day -- foods and grams exactly as logged,
   // fresh item ids. A slot that already has an entry is replaced in place
-  // (same entry id, flagged edited if it was a plan entry); the sheet confirms before that happens. The
-  // whole copy is one Undo.
+  // (same entry id); the sheet confirms before that happens. The whole
+  // copy is one Undo.
   const copyFromPrevDay = async (selectedKeys, dayCount = 1) => {
     const prevDate = shiftKey(date, -1);
     const options = mealCopyOptions(daysRef.current[prevDate], meals).filter((o) => selectedKeys.includes(o.key));
@@ -702,19 +622,13 @@ export default function App() {
     for (const d of targetDates) {
       const day = loadedDays[d];
       const entries = { ...(day?.entries || {}) };
-      const prevSkipped = day?.planSkipped || {};
-      const planSkipped = { ...prevSkipped };
       const beforeEntries = {};
       const claimed = new Set(); // one existing entry is replaced at most once
       const targetsForDay = d < today && day?.targets ? day.targets : targets;
       for (const opt of options) {
         let existing = null;
         if (opt.mealId) {
-          existing =
-            Object.values(entries).find((e) => e.mealId === opt.mealId && e.plan && !claimed.has(e.id)) ||
-            Object.values(entries).find((e) => e.mealId === opt.mealId && !claimed.has(e.id)) ||
-            null;
-          delete planSkipped[opt.mealId]; // copying into a skipped meal un-skips it
+          existing = Object.values(entries).find((e) => e.mealId === opt.mealId && !claimed.has(e.id)) || null;
         } else {
           existing = Object.values(entries).find((e) => !e.mealId && e.name === opt.name && !claimed.has(e.id)) || null;
         }
@@ -723,7 +637,6 @@ export default function App() {
           id: existing?.id || newId("entry"),
           name: opt.name,
           mealId: opt.mealId,
-          ...(existing?.plan ? { plan: true, edited: true } : {}),
           loggedAt: existing?.loggedAt || Date.now(),
           items: copyItems(opt.items),
         };
@@ -731,16 +644,14 @@ export default function App() {
         entries[entry.id] = entry;
         writes.push(fbSaveEntry(personId, d, targetsForDay, entry));
       }
-      if (JSON.stringify(planSkipped) !== JSON.stringify(prevSkipped))
-        writes.push(fbSaveDayFields(personId, d, { planSkipped }));
-      nextDays[d] = { ...(day || { date: d }), targets: targetsForDay, entries, planSkipped };
-      undoDays[d] = { beforeEntries, planSkipped: prevSkipped };
+      nextDays[d] = { ...(day || { date: d }), targets: targetsForDay, entries };
+      undoDays[d] = { beforeEntries };
     }
     setDays((prev) => ({ ...prev, ...nextDays }));
     if (await saveAll(writes)) {
       const n = options.length;
       setLastDeleted(undoSnapshotMulti(
-        date, undoDays[date].beforeEntries, undoDays[date].planSkipped, "copied meals",
+        date, undoDays[date].beforeEntries, "copied meals",
         count === 1
           ? `Copied ${n} meal${n === 1 ? "" : "s"} from ${prevDate === shiftKey(today, -1) && date === today ? "yesterday" : "the day before"}.`
           : `Copied ${n} meal${n === 1 ? "" : "s"} × ${count} days.`,
@@ -756,31 +667,6 @@ export default function App() {
         }
         return next;
       });
-    }
-  };
-
-  // "Use plan": log today's template meals once, explicitly. Calculate
-  // day can still update untouched plan entries for the viewed day.
-  const logPlanToday = () => {
-    const day = daysRef.current[today];
-    const entries = { ...(day?.entries || {}) };
-    const writes = [];
-    meals.forEach((m, i) => {
-      const items = planItems[i];
-      if (!items || day?.planSkipped?.[m.id]) return;
-      const existing = Object.values(entries).find((e) => e.mealId === m.id);
-      if (existing) return;
-      const entry = {
-        id: `plan_${m.id}`, name: m.name, mealId: m.id, plan: true,
-        loggedAt: Date.now(),
-        items: items.map((it, idx) => ({ ...it, id: `${m.id}_${idx}_${it.foodId || it.name}` })),
-      };
-      entries[entry.id] = entry;
-      writes.push(fbSaveEntry(personId, today, targets, entry));
-    });
-    if (writes.length) {
-      setDays((prev) => ({ ...prev, [today]: { ...(prev[today] || { date: today }), targets, entries } }));
-      saveAll(writes);
     }
   };
 
@@ -827,7 +713,7 @@ export default function App() {
   // first run: an existing user who clears the calorie field on Strategy
   // must not be trapped back into onboarding (which would overwrite their
   // phase). Any sign of prior setup keeps them in the app.
-  const hasPriorSetup = !!phase || inputs.bodyWeight > 0 || meals.some(hasFoods);
+  const hasPriorSetup = !!phase || inputs.bodyWeight > 0;
   if (!(targets.calories > 0) && !hasPriorSetup) {
     return (
       <div style={{ height: "100dvh", overflowY: "auto", background: "#f5f5f5", padding: "16px 20px 24px" }}>
@@ -848,15 +734,14 @@ export default function App() {
     );
   }
 
-  // Accountability prompt: today starts empty; prompt to copy yesterday,
-  // use the plan template, or start fresh. Nothing logs itself.
+  // Accountability prompt: today starts empty; prompt to copy meals
+  // from yesterday or start fresh. Nothing logs itself.
   const todayDay = days[today];
   const todayEntries = Object.values(todayDay?.entries || {}).filter((e) => e?.items?.length);
   const showLogPrompt =
     (activeTab === "dashboard" || activeTab === "log") &&
     today in days && !todayEntries.length &&
     promptDismissedFor !== `${personId}:${today}`;
-  const planHasFood = planItems.some(Boolean);
 
   return (
     <div style={{ height: "100dvh", display: "flex", flexDirection: "column", background: "#f5f5f5" }}>
@@ -893,7 +778,7 @@ export default function App() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 15, fontWeight: 900 }}>Log today</div>
                   <div style={{ fontSize: 12, fontWeight: 600, color: "#bbb", lineHeight: 1.5, marginTop: 2 }}>
-                    Nothing logged yet today. Copy yesterday, use your plan, or start fresh.
+                    Nothing logged yet today. Copy yesterday&rsquo;s meals, or start fresh.
                   </div>
                 </div>
                 <button
@@ -911,15 +796,6 @@ export default function App() {
                 >
                   Copy meals
                 </button>
-                {planHasFood && (
-                  <button
-                    type="button"
-                    onClick={() => { logPlanToday(); setDate(today); setLogReturn(null); setActiveTab("log"); }}
-                    style={{ background: "#fff", color: "#0a0a0a", border: "none", borderRadius: 16, padding: "9px 14px", fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit", minHeight: 40 }}
-                  >
-                    Use plan
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => { dismissPrompt(); setDate(today); setLogReturn(null); setActiveTab("log"); }}
@@ -946,6 +822,7 @@ export default function App() {
               targets={dayTargets}
               meals={meals}
               daySolution={daySolution}
+              dayHasFood={dayHasFood}
               calcStale={calcStale}
               focusMealId={focusMealId}
               backLabel={logReturn?.label}
@@ -976,8 +853,6 @@ export default function App() {
               onSaveEntry={saveEntry}
               onDeleteEntry={deleteEntry}
               onRemoveEntryItem={removeEntryItem}
-              onSkipMeal={skipMeal}
-              onRestoreMeal={restoreMeal}
               prevDay={days[shiftKey(date, -1)]}
               prevDayReady={shiftKey(date, -1) in days}
               prevDayError={prevDayError && !(shiftKey(date, -1) in days)}

@@ -3,19 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import { formatTime, MAX_MEALS, moveMeal, pctSum } from "@/lib/meals";
 import BarcodeLookup from "./BarcodeLookup";
-import { dayEntries, formatKey, itemsFromMeal, makeItem, mealCopyOptions, newId, shiftKey, sumItems } from "@/lib/log";
+import { dayEntries, formatKey, makeItem, mealCopyOptions, newId, shiftKey, sumItems } from "@/lib/log";
 import ExtraFoodSearch from "./ExtraFoodSearch";
 import MacroSummary from "./MacroSummary";
 
 // One sheet, MacroFactor-style: compact day totals, one Calculate day
-// button, then each meal once with its foods inline. There is no separate
-// plan list and eaten list. Days start empty -- no auto-log, no future
-// preview. Copy from yesterday / Use plan / Calculate day logs explicitly.
-// Foods added to a meal on
-// today/a future day join the daily plan (Calculate day sets their
-// grams); on a past day, or a day already edited by hand, added foods go
-// to that day only so history is never rewritten.
-
+// button, then each meal once with its foods inline. A day is just the
+// meals and foods logged on it -- there is no meal plan/template. Meal
+// slots (name/time/order/share) are daily layout only; foods belong to
+// days. Calculate day only recalculates grams of foods already on the
+// day; Copy meals is the only way meals move between days. Adding a
+// food adds it to that day, deleting a meal deletes it from that day.
 const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 16, padding: "14px", boxShadow: "0 1px 3px rgba(0,0,0,0.04)" };
 const pill = { border: "1.5px solid #e8e8e8", background: "#fff", borderRadius: 16, padding: "6px 12px", fontSize: 12, fontWeight: 800, color: "#0a0a0a", cursor: "pointer", flexShrink: 0, fontFamily: "inherit" };
 const dark = { ...pill, background: "#0a0a0a", borderColor: "#0a0a0a", color: "#fff" };
@@ -29,39 +27,31 @@ export function macroLine(t) {
 }
 
 export default function LogPage({
-  date, today, onDateChange, day, ready, dayError, onRetryDay, targets, meals, daySolution,
+  date, today, onDateChange, day, ready, dayError, onRetryDay, targets, meals, daySolution, dayHasFood,
   foodLookup, allFoods, saving, calcStale, onCalculateDay, onSaveEntry, onDeleteEntry,
-  onRemoveEntryItem, onSkipMeal, onRestoreMeal, onMealPatch, onAddMeal, onDeleteMeal,
+  onRemoveEntryItem, onMealPatch, onAddMeal, onDeleteMeal,
   onSetPct, onToggleLock, customFoods, onAddCustomFood, onDeleteCustomFood, focusMealId, onBack, backLabel,
   savedMeals, onSaveRecipe, onDeleteRecipe,
   prevDay, prevDayReady, prevDayError, onRetryPrevDay, onCopyFromPrevDay, copySignal,
   carbTiming, onCarbTimingChange, trainingInfo, onReorderMeals,
 }) {
   const entries = dayEntries(day);
-  const skipped = day?.planSkipped || {};
   const isFuture = date > today;
   const isPast = date < today;
 
-  // Each plan meal claims at most one entry (its plan entry if present,
-  // else a manual entry for that meal). Every other entry -- ungrouped
-  // foods, second helpings, meals since deleted from the plan -- gets its
-  // own section below, so nothing is hidden and nothing shows twice.
+  // Each meal slot claims at most one entry logged under it. Every other
+  // entry -- ungrouped foods, second helpings, meals whose slot was
+  // removed from the layout -- gets its own section below, so nothing is
+  // hidden and nothing shows twice.
   const claimed = new Set();
-  const sections = meals.map((meal, i) => {
-    const entry =
-      entries.find((e) => e.mealId === meal.id && e.plan && !claimed.has(e.id)) ||
-      entries.find((e) => e.mealId === meal.id && !claimed.has(e.id)) ||
-      null;
+  const sections = meals.map((meal) => {
+    const entry = entries.find((e) => e.mealId === meal.id && !claimed.has(e.id)) || null;
     if (entry) claimed.add(entry.id);
-    const previewItems = null; // days start empty; template is not previewed
-    return { meal, entry, previewItems, skipped: !!skipped[meal.id] && !entry };
+    return { meal, entry };
   });
   const extraEntries = entries.filter((e) => !claimed.has(e.id));
 
-  const shownItems = [
-    ...sections.flatMap((s) => s.entry?.items || s.previewItems || []),
-    ...extraEntries.flatMap((e) => e.items),
-  ];
+  const shownItems = entries.flatMap((e) => e.items);
   const totals = sumItems(shownItems);
 
   // Copy-from-previous-day sheet. The accountability prompt in App bumps
@@ -143,7 +133,7 @@ export default function LogPage({
         <button type="button" style={{ ...pill, minHeight: 44, padding: "8px 12px", touchAction: "manipulation" }} aria-label="Next day" onClick={() => onDateChange((prev) => shiftKey(prev, 1))}>Next day ›</button>
       </div>
 
-      <MacroSummary title={isFuture ? "Planned nutrition" : "Day nutrition"} totals={totals} targets={targets} planned={isFuture} />
+      <MacroSummary title="Day nutrition" totals={totals} targets={targets} />
       {ready && (
         <ActionsToolbar
           meals={meals}
@@ -154,10 +144,8 @@ export default function LogPage({
           onAddCustomFood={onAddCustomFood}
           onDeleteCustomFood={onDeleteCustomFood}
           onSaveEntry={onSaveEntry}
-          onMealPatch={onMealPatch}
           onSaveRecipe={onSaveRecipe}
           onDeleteRecipe={onDeleteRecipe}
-          isPast={isPast}
         />
       )}
 
@@ -188,6 +176,11 @@ export default function LogPage({
               >
                 Calculate day{calcStale && daySolution ? " · changes pending" : ""}
               </button>
+              {!dayHasFood && (
+                <div style={{ fontSize: 11, fontWeight: 700, color: "#888", marginTop: 6, textAlign: "center" }}>
+                  Add foods or Copy meals first — Calculate day only sets gram amounts for foods already on this day.
+                </div>
+              )}
               {daySolution && !daySolution.exact && daySolution.suggestion && (
                 <div style={{ background: "#fffbeb", borderRadius: 10, padding: "9px 12px", fontSize: 12, fontWeight: 700, color: "#555", lineHeight: 1.55, marginTop: 8 }}>
                   {daySolution.suggestion}
@@ -195,7 +188,7 @@ export default function LogPage({
               )}
               {calcStale && daySolution && (
                 <div style={{ fontSize: 11, fontWeight: 700, color: "#F59E0B", marginTop: 6, textAlign: "center" }}>
-                  Foods or targets changed — tap Calculate day to save the new gram amounts.
+                  Foods or targets changed — tap Calculate day to update gram amounts for this day.
                 </div>
               )}
             </div>
@@ -209,7 +202,7 @@ export default function LogPage({
           </button>
           {isPast && (
             <div style={{ fontSize: 11, fontWeight: 700, color: "#aaa", textAlign: "center" }}>
-              Past day — edits here change this day only, never your plan.
+              Past day — edits here change this day only.
             </div>
           )}
 
@@ -228,9 +221,6 @@ export default function LogPage({
               onDragMove={moveDrag}
               onDragEnd={endDrag}
               onMoveByArrow={moveByArrow}
-              date={date}
-              isPast={isPast}
-              isFuture={isFuture}
               meals={meals}
               allFoods={allFoods}
               foodLookup={foodLookup}
@@ -240,8 +230,6 @@ export default function LogPage({
               onSaveEntry={onSaveEntry}
               onDeleteEntry={onDeleteEntry}
               onRemoveEntryItem={onRemoveEntryItem}
-              onSkipMeal={onSkipMeal}
-              onRestoreMeal={onRestoreMeal}
               onMealPatch={onMealPatch}
               onDeleteMeal={onDeleteMeal}
               onSetPct={onSetPct}
@@ -545,27 +533,19 @@ function CopySheet({ prevLabel, date, today, dateLabel, options, ready, loadErro
 // One actions toolbar for every way to add food: search, barcode, custom,
 // quick add (bare macros), and saved recipes. It adds to the meal you pick
 // here; each meal section below also keeps its own inline add.
-function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, onAddCustomFood, onDeleteCustomFood, onSaveEntry, onMealPatch, onSaveRecipe, onDeleteRecipe, isPast }) {
+function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, onAddCustomFood, onDeleteCustomFood, onSaveEntry, onSaveRecipe, onDeleteRecipe }) {
   const [mode, setMode] = useState(null); // search | barcode | custom | quick | recipes
   const [mealId, setMealId] = useState(meals[0]?.id || "");
   const meal = meals.find((m) => m.id === mealId) || meals[0];
   const section = sections.find((x) => x.meal.id === meal?.id);
   if (!meal) return null;
 
+  // Adding a food adds it to this day's meal, full stop.
   const addPicked = (picked) => {
     const grams = Math.round(picked.servingSizeG || 100);
-    const addToPlan = !isPast && (!section?.entry || (section.entry.plan && !section.entry.edited));
-    if (addToPlan) {
-      if ((meal.extras || []).some((e) => e.food === picked.food) || [meal.proteinFood, meal.carbFood, meal.fatFood].includes(picked.food)) {
-        window.alert(`${picked.name} is already in ${meal.name}.`);
-        return;
-      }
-      onMealPatch(meal.id, { extras: [...(meal.extras || []), { food: picked.food, name: picked.name, p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0, ...(picked.micros ? { micros: picked.micros } : {}), ...(picked.servingSizeG ? { serving: picked.servingSizeG } : {}), grams, locked: false, section: "extra" }] });
-    } else {
-      const item = makeItem({ id: picked.food, name: picked.name, p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0, micros: picked.micros }, grams);
-      if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, item] });
-      else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
-    }
+    const item = makeItem({ id: picked.food, name: picked.name, p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0, micros: picked.micros }, grams);
+    if (section?.entry) onSaveEntry({ ...section.entry, items: [...section.entry.items, item] });
+    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
   };
 
   const addQuick = ({ name, kcal, p, c, f, fi }) => {
@@ -605,7 +585,7 @@ function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, on
       {mode === "search" && (
         <div style={{ marginTop: 10 }}>
           <ExtraFoodSearch localList={allFoods} value={null} onChange={(picked) => { addPicked(picked); }} onClear={() => {}} placeholder={`Search food for ${meal.name}…`} />
-          <div style={{ fontSize: 11, fontWeight: 600, color: "#999", marginTop: 4 }}>Picked foods join {meal.name}; Calculate day sets plan grams.</div>
+          <div style={{ fontSize: 11, fontWeight: 600, color: "#999", marginTop: 4 }}>Picked foods are added to {meal.name} on this day. Calculate day sets their gram amounts.</div>
         </div>
       )}
       {mode === "barcode" && (
@@ -767,80 +747,35 @@ function InlineTime({ meal, onMealPatch }) {
 }
 
 function MealSection({
-  section, date, isPast, isFuture, meals, allFoods, foodLookup, customFoods, onAddCustomFood,
-  onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem, onSkipMeal, onRestoreMeal,
+  section, meals, allFoods, foodLookup, customFoods, onAddCustomFood,
+  onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem,
   onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen,
   index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow,
 }) {
-  const { meal, entry, previewItems, skipped } = section;
+  const { meal, entry } = section;
   const [editingOverride, setEditingOverride] = useState(null);
   const editing = editingOverride ?? !!autoOpen;
   const setEditing = (v) => setEditingOverride(typeof v === "function" ? v(editing) : v);
-  const items = entry?.items || previewItems || [];
-  const isPreview = !entry && !!previewItems;
-  // Adding a food joins the plan only when this meal is still the plan
-  // (today/future, untouched). A hand-edited or past meal is an exception:
-  // the food goes to that day's entry instead.
-  const addToPlan = !isPast && (!entry || (entry.plan && !entry.edited));
-
-  const previewEntry = () => ({
-    id: `plan_${meal.id}`, name: meal.name, mealId: meal.id, plan: true,
-    loggedAt: 0, items: previewItems || [],
-  });
+  const items = entry?.items || [];
 
   const setItemGrams = (item, grams) => {
-    if (entry) {
-      onSaveEntry({ ...entry, items: entry.items.map((i) => (i.id === item.id ? { ...i, grams } : i)) });
-    } else {
-      const base = previewEntry();
-      onSaveEntry(
-        { ...base, edited: true, items: base.items.map((i) => (i.id === item.id ? { ...i, grams } : i)) },
-        { undoEntry: base, label: item.name }
-      );
-    }
+    if (entry) onSaveEntry({ ...entry, items: entry.items.map((i) => (i.id === item.id ? { ...i, grams } : i)) });
   };
 
   const removeItem = (item) => {
-    if (entry) return onRemoveEntryItem(entry.id, item.id);
-    const base = previewEntry();
-    if (base.items.length <= 1) return onSkipMeal(meal, base);
-    onSaveEntry(
-      { ...base, edited: true, items: base.items.filter((i) => i.id !== item.id) },
-      { undoEntry: base, label: item.name }
-    );
+    if (entry) onRemoveEntryItem(entry.id, item.id);
   };
 
+  // Adding a food adds it to this meal on this day. Nothing else.
   const addFood = (picked) => {
     const grams = Math.round(picked.servingSizeG || foodLookup[picked.food]?.serving || 100);
-    if (addToPlan) {
-      if ((meal.extras || []).some((e) => e.food === picked.food) ||
-          [meal.proteinFood, meal.carbFood, meal.fatFood].includes(picked.food)) {
-        window.alert(`${picked.name} is already in ${meal.name}.`);
-        return;
-      }
-      onMealPatch(meal.id, {
-        extras: [...(meal.extras || []), {
-          food: picked.food, name: picked.name,
-          p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0,
-          ...(picked.micros ? { micros: picked.micros } : {}),
-          ...(picked.servingSizeG ? { serving: picked.servingSizeG } : {}),
-          grams, locked: false, section: "extra",
-        }],
-      });
-    } else {
-      const food = picked.p != null
-        ? { id: picked.food, name: picked.name, p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0, micros: picked.micros || foodLookup[picked.food]?.micros }
-        : foodLookup[picked.food];
-      if (!food) return;
-      const item = makeItem(food, grams);
-      if (entry) onSaveEntry({ ...entry, items: [...entry.items, item] });
-      else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
-    }
-  };
-
-  const removeFromPlan = (kind, key) => {
-    if (kind === "slot") onMealPatch(meal.id, { [`${key}Food`]: "" });
-    else onMealPatch(meal.id, { extras: (meal.extras || []).filter((_, i) => i !== key) });
+    const food = picked.p != null
+      ? { id: picked.food, name: picked.name, p: picked.p, c: picked.c, f: picked.f, fi: picked.fi || 0, micros: picked.micros || foodLookup[picked.food]?.micros }
+      : foodLookup[picked.food];
+    if (!food) return;
+    const item = makeItem(food, grams);
+    if (entry) onSaveEntry({ ...entry, items: [...entry.items, item] });
+    else onSaveEntry({ id: newId("entry"), name: meal.name, mealId: meal.id, loggedAt: 0, items: [item] });
   };
 
   const railBtn = {
@@ -873,7 +808,7 @@ function MealSection({
           ⠿
         </button>
         <InlineTime meal={meal} onMealPatch={onMealPatch} />
-        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: skipped ? "#ddd" : "#0a0a0a", margin: "6px 0" }} />
+        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: "#0a0a0a", margin: "6px 0" }} />
         <button type="button" aria-label={`Move ${meal.name} up`} disabled={isFirst}
           onClick={() => onMoveByArrow(index, -1)} style={{ ...railBtn, opacity: isFirst ? 0.25 : 1 }}>
           ↑
@@ -888,59 +823,42 @@ function MealSection({
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <InlineName meal={meal} onMealPatch={onMealPatch} />
-          {entry?.plan && (
-            <span style={{ fontSize: 9, fontWeight: 800, color: entry.edited ? "#F59E0B" : "#10B981", marginLeft: 6, letterSpacing: "0.06em" }}>
-              {entry.edited ? "PLAN · EDITED" : "PLAN"}
-            </span>
-          )}
-          {isPreview && <span style={{ fontSize: 9, fontWeight: 800, color: "#10B981", marginLeft: 6, letterSpacing: "0.06em" }}>PLAN</span>}
           <div style={{ fontSize: 11, fontWeight: 600, color: "#888" }}>
-            {skipped ? "Removed from this day" : items.length ? macroLine(sumItems(items)) : "Nothing logged yet"}
+            {items.length ? macroLine(sumItems(items)) : "Nothing logged yet"}
           </div>
-          {!skipped && items.length > 0 && <MealMacroChips totals={sumItems(items)} />}
+          {items.length > 0 && <MealMacroChips totals={sumItems(items)} />}
         </div>
         <button style={editing ? dark : pill} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : "Edit"}</button>
       </div>
 
-      {skipped ? (
-        <button style={{ ...pill, marginTop: 10 }} onClick={() => onRestoreMeal(meal.id)}>Restore {meal.name} this day</button>
-      ) : (
-        <>
-          <div style={{ marginTop: items.length ? 6 : 0 }}>
-            {items.map((item) => (
-              <FoodRow key={item.id} item={item} onGrams={(g) => setItemGrams(item, g)} onRemove={() => removeItem(item)} />
-            ))}
-          </div>
-          <AddFoodInline
-            mealName={meal.name}
-            hint={addToPlan ? "Adds to your meal template — Calculate day logs it with solved grams." : "Adds to this day only."}
-            allFoods={allFoods}
-            customFoods={customFoods}
-            onAddCustomFood={onAddCustomFood}
-            onDeleteCustomFood={onDeleteCustomFood}
-            onPick={addFood}
-          />
-        </>
-      )}
+      <div style={{ marginTop: items.length ? 6 : 0 }}>
+        {items.map((item) => (
+          <FoodRow key={item.id} item={item} onGrams={(g) => setItemGrams(item, g)} onRemove={() => removeItem(item)} />
+        ))}
+      </div>
+      <AddFoodInline
+        mealName={meal.name}
+        hint="Adds to this day."
+        allFoods={allFoods}
+        customFoods={customFoods}
+        onAddCustomFood={onAddCustomFood}
+        onDeleteCustomFood={onDeleteCustomFood}
+        onPick={addFood}
+      />
 
       {editing && (
         <MealEdit
           meal={meal}
           meals={meals}
-          foodLookup={foodLookup}
-          isPast={isPast}
-          hasEntry={!!entry || isPreview}
-          onMealPatch={onMealPatch}
+          hasEntry={!!entry}
           onSetPct={onSetPct}
           onToggleLock={onToggleLock}
-          onRemoveFromPlan={removeFromPlan}
-          onRemoveThisDay={() => {
+          onDeleteThisDay={() => {
             if (entry) onDeleteEntry(entry.id);
-            else if (isPreview) onSkipMeal(meal, previewEntry());
             setEditing(false);
           }}
-          onDeleteMeal={() => {
-            if (window.confirm(`Delete ${meal.name} from your plan? It comes out of today and future days. Past days keep what was logged.`)) {
+          onRemoveMealSlot={() => {
+            if (window.confirm(`Remove ${meal.name} from your daily meals? Foods already logged under it stay on their days.`)) {
               onDeleteMeal(meal);
             }
           }}
@@ -952,8 +870,8 @@ function MealSection({
 }
 
 // Ungrouped / extra entries (a snack logged on its own, a second entry for
-// a meal, a meal since deleted from the plan): same rows, same editing,
-// delete removes the entry. Nothing here duplicates a meal section.
+// a meal, a meal whose slot was removed): same rows, same editing,
+// delete removes the meal from this day.
 function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem }) {
   const [confirming, setConfirming] = useState(false);
   const addFood = (picked) => {
@@ -966,17 +884,16 @@ function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDe
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <span style={{ fontSize: 15, fontWeight: 900 }}>{entry.name}</span>
-          {entry.plan && <span style={{ fontSize: 9, fontWeight: 800, color: entry.edited ? "#F59E0B" : "#10B981", marginLeft: 6 }}>{entry.edited ? "PLAN · EDITED" : "PLAN"}</span>}
           <div style={{ fontSize: 11, fontWeight: 600, color: "#888" }}>{macroLine(sumItems(entry.items))}</div>
           <MealMacroChips totals={sumItems(entry.items)} />
         </div>
         {confirming ? (
           <>
-            <button style={danger} onClick={() => onDeleteEntry(entry.id)}>Remove</button>
+            <button style={danger} onClick={() => onDeleteEntry(entry.id)}>Delete meal</button>
             <button style={pill} onClick={() => setConfirming(false)}>Keep</button>
           </>
         ) : (
-          <button style={pill} onClick={() => setConfirming(true)}>Edit</button>
+          <button style={pill} onClick={() => setConfirming(true)}>Delete</button>
         )}
       </div>
       <div style={{ marginTop: 6 }}>
@@ -991,7 +908,7 @@ function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDe
       </div>
       <AddFoodInline
         mealName={entry.name}
-        hint="Adds to this day only."
+        hint="Adds to this day."
         allFoods={allFoods}
         customFoods={customFoods}
         onAddCustomFood={onAddCustomFood}
@@ -1025,8 +942,8 @@ function FoodRow({ item, onGrams, onRemove }) {
 }
 
 // Search + barcode/custom, inside the meal it adds to. Picking a food adds
-// it right away; its grams are edited on its row (or set by Calculate day
-// when it joined the plan).
+// it to this day right away; its grams are edited on its row or set by
+// Calculate day.
 function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood, onDeleteCustomFood, onPick }) {
   const [round, setRound] = useState(0);
   const [customOpen, setCustomOpen] = useState(false);
@@ -1079,7 +996,7 @@ function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood,
                     <button
                       aria-label={`Delete custom food ${f.name}`}
                       onClick={() => {
-                        if (window.confirm(`Delete custom food "${f.name}"? Meals using it will lose that food; past log entries keep their numbers.`))
+                        if (window.confirm(`Delete custom food "${f.name}"? Log entries keep their numbers.`))
                           onDeleteCustomFood(f.id);
                       }}
                       style={{ background: "none", border: "none", color: "#bbb", fontSize: 15, cursor: "pointer", padding: 2, fontFamily: "inherit" }}
@@ -1097,20 +1014,11 @@ function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood,
   );
 }
 
-// Meal settings, unobtrusive: share of day, plan foods,
-// remove-from-this-day, delete-meal-from-plan. (Name and time edit inline
-// in the header/rail.) Plan food removal here is
-// what takes a food out of the meal for today and future days; the × on a
-// food row only removes it from the day you're looking at.
-function MealEdit({ meal, meals, foodLookup, isPast, hasEntry, onRemoveFromPlan, onRemoveThisDay, onDeleteMeal, onSetPct, onToggleLock }) {
-  const planFoods = [
-    ...["protein", "carb", "fat"]
-      .filter((role) => meal[`${role}Food`])
-      .map((role) => ({ kind: "slot", key: role, name: foodLookup[meal[`${role}Food`]]?.name || meal[`${role}Food`] })),
-    ...(meal.extras || [])
-      .map((e, i) => ({ kind: "extra", key: i, name: e.name || foodLookup[e.food]?.name || e.food, locked: e.locked, grams: e.grams }))
-      .filter((f) => f.name),
-  ];
+// Meal settings, unobtrusive: share of day, delete this meal from this
+// day, or remove the meal slot from the daily layout. (Name and time
+// edit inline in the header/rail.) Deleting a meal always means this
+// day; removing the slot never touches foods already logged.
+function MealEdit({ meal, meals, hasEntry, onDeleteThisDay, onRemoveMealSlot, onSetPct, onToggleLock }) {
   return (
     <div style={{ marginTop: 10, borderTop: "1px solid #f0f0f0", paddingTop: 10, display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", lineHeight: 1.5 }}>
@@ -1123,39 +1031,12 @@ function MealEdit({ meal, meals, foodLookup, isPast, hasEntry, onRemoveFromPlan,
           {meal.locked ? "Locked" : "Auto"}
         </button>
       </div>
-
-      {!isPast && planFoods.length > 0 && (
-        <div>
-          <div style={{ fontSize: 10, fontWeight: 800, color: "#bbb", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6 }}>
-            Foods in this meal&rsquo;s plan
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {planFoods.map((f) => (
-              <span key={`${f.kind}-${f.key}`} style={{ display: "inline-flex", alignItems: "center", gap: 4, border: "1.5px solid #e8e8e8", borderRadius: 16, padding: "5px 6px 5px 12px", fontSize: 12, fontWeight: 700 }}>
-                {f.name}{f.locked ? ` · ${r(Number(f.grams) || 0)}g locked` : ""}
-                <button
-                  aria-label={`Remove ${f.name} from ${meal.name} plan`}
-                  title="Remove from plan (today and future days)"
-                  onClick={() => onRemoveFromPlan(f.kind, f.key)}
-                  style={{ background: "none", border: "none", color: "#a4302a", fontSize: 15, fontWeight: 800, cursor: "pointer", padding: "0 4px", fontFamily: "inherit" }}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-          <div style={{ fontSize: 10, fontWeight: 600, color: "#bbb", marginTop: 6, lineHeight: 1.5 }}>
-            Removing a plan food takes it out of today and future days. The × on a food row above removes it from this day only.
-          </div>
-        </div>
-      )}
-
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         {hasEntry && (
-          <button style={danger} onClick={onRemoveThisDay}>Remove {meal.name} from this day</button>
+          <button style={danger} onClick={onDeleteThisDay}>Delete {meal.name} from this day</button>
         )}
-        {!isPast && meals.length > 1 && (
-          <button style={danger} onClick={onDeleteMeal}>Delete meal from plan</button>
+        {meals.length > 1 && (
+          <button style={pill} onClick={onRemoveMealSlot}>Remove {meal.name} from daily meals</button>
         )}
       </div>
     </div>

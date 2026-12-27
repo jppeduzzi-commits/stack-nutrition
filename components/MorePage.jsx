@@ -56,7 +56,7 @@ export default function MorePage({ person, onSwitch, onDelete, onNavigate, custo
         {[
           ["dashboard", "Dashboard", "Nutrition targets, energy balance, habits"],
           ["log", "Food Log", "Meals, Calculate day, barcode & recipes"],
-          ["strategy", "Strategy & settings", "Goal, check-in, targets, meal plan"],
+          ["strategy", "Strategy & settings", "Goal, check-in, targets, daily meals"],
         ].map(([tab, name, desc]) => (
           <button key={tab} onClick={() => onNavigate?.(tab)} style={{ ...button, display: "flex", alignItems: "center", gap: 10, textAlign: "left", marginBottom: 8 }}>
             <span style={{ flex: 1 }}>

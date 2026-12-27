@@ -99,7 +99,7 @@ export default function StrategyPage({
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div>
         <div style={{ fontSize: 22, fontWeight: 900, letterSpacing: "-0.02em" }}>Strategy &amp; settings</div>
-        <div style={{ fontSize: 12, fontWeight: 600, color: "#888", marginTop: 2 }}>Goal, weekly check-in, program targets, and your meal plan — one place.</div>
+        <div style={{ fontSize: 12, fontWeight: 600, color: "#888", marginTop: 2 }}>Goal, weekly check-in, program targets, and your daily meals — one place.</div>
       </div>
       <CheckInPanel phase={phase} days={days} weights={weights} steps={steps} today={today} targets={targets} maintenance={maintenance} onEditTargets={onEditTargets} onPhaseChange={onPhaseChange} />
       <section style={card}>
@@ -171,11 +171,11 @@ export default function StrategyPage({
 
       <section style={card}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-          <div style={sectionLabel}>Goal &amp; meal plan</div>
+          <div style={sectionLabel}>Goal</div>
         </div>
         <div style={{ fontSize: 11, fontWeight: 600, color: "#888", lineHeight: 1.5, marginBottom: 10 }}>
-          Days start empty. Each morning, copy yesterday&apos;s meals or log your plan
-          template from the Food Log — one sheet, one Calculate day button.
+          Days start empty. Each morning, copy yesterday&apos;s meals from the
+          Food Log, or add foods fresh — one sheet, one Calculate day button.
         </div>
         <PhaseFields phase={phase} onChange={onPhaseChange} />
       </section>
@@ -466,7 +466,7 @@ function PhaseFields({ phase, onChange }) {
       </button>
       <div style={{ fontSize: 10, fontWeight: 600, color: "#bbb", marginTop: 6, lineHeight: 1.4 }}>
         Changing phase? Pick Cut / Maintain / Gain above, set the goal/cap and rate, tap Start new phase today,
-        then Calculate targets above with the matching phase selected. Your meals and foods stay the same — gram amounts recalculate automatically to the new targets; if a macro or fiber can no longer be covered, the Food Log day summary will tell you what to add.
+        then Calculate targets above with the matching phase selected. Your logged meals stay the same — tap Calculate day on the Food Log and gram amounts recalculate to the new targets; if a macro or fiber can no longer be covered, the day summary will tell you what to add.
       </div>
     </div>
   );

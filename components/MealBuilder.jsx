@@ -53,7 +53,20 @@ function MacroSection({ macro, foods, foodLookup, primaryValue, onPrimaryChange,
         )}
       </div>
 
-      <FoodSearch list={foods} value={primaryValue} onChange={onPrimaryChange} placeholder="Search foods…" />
+      <FoodSearch list={foods} value={primaryValue} onChange={onPrimaryChange} placeholder="Search any food… (optional)" />
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
+        <span style={{ fontSize: 11, fontWeight: 600, color: "#bbb" }}>
+          Optional — every food counts all its macros (eggs = protein + fat).
+        </span>
+        {primaryValue ? (
+          <button
+            onClick={() => onPrimaryChange("")}
+            style={{ background: "none", border: "none", color: "#888", fontSize: 11, fontWeight: 800, cursor: "pointer", fontFamily: "inherit", padding: 0 }}
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
       {resultLabel && Number.isFinite(resultGrams) && (
         <div style={{ fontSize: 12, fontWeight: 800, color: "#0a0a0a", marginTop: 6 }}>
           Eat {fmt(resultGrams)}g of {resultLabel}
@@ -122,8 +135,10 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
   // Grams only show after an explicit Calculate tap, and go stale (hidden)
   // the moment foods, extras, or targets change -- no silent numbers.
   const calcKey = JSON.stringify([meal.proteinFood, meal.carbFood, meal.fatFood, meal.extras || [], mealTargets]);
-  const [calculatedKey, setCalculatedKey] = useState(null);
-  const [savedKey, setSavedKey] = useState(null);
+  // A previously saved meal shows its gram amounts immediately on reload
+  // (the solve is deterministic); changing foods/targets makes it stale.
+  const [calculatedKey, setCalculatedKey] = useState(() => (meal.solvedGrams ? calcKey : null));
+  const [savedKey, setSavedKey] = useState(() => (meal.solvedGrams ? calcKey : null));
   const fresh = calculatedKey === calcKey && result && !result.error;
   const stale = calculatedKey && calculatedKey !== calcKey;
 
@@ -162,43 +177,11 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
 
       {result?.error === "missing_food" && (
         <div style={{ ...card, color: "#bbb", fontSize: 13, fontWeight: 600 }}>
-          Pick a protein, carb, and fat food below to solve this meal.
+          Pick at least one food below — any slot. Foods count all their macros, so eggs alone cover protein and fat; leave a slot blank if it&rsquo;s already covered.
         </div>
       )}
 
-      {result?.error === "singular" && (
-        <div
-          style={{
-            background: "#fff5f5",
-            border: "1px solid #f3c9c6",
-            borderRadius: 16,
-            padding: "14px 16px",
-            fontSize: 13,
-            fontWeight: 600,
-            color: "#a4302a",
-          }}
-        >
-          These three foods don&rsquo;t have distinct enough macro ratios to solve for a unique combination. Swap
-          one of them for something with a different macro profile.
-        </div>
-      )}
 
-      {result?.infeasible && (
-        <div
-          style={{
-            background: "#fff5f5",
-            border: "1px solid #f3c9c6",
-            borderRadius: 16,
-            padding: "14px 16px",
-            fontSize: 13,
-            fontWeight: 600,
-            color: "#a4302a",
-          }}
-        >
-          Can&rsquo;t hit this meal&rsquo;s target with these foods &mdash; the exact solve wants a negative amount
-          of one of them. Swap a food or adjust the extras rather than trusting the clamped 0 below.
-        </div>
-      )}
 
       <section style={{ ...card, padding: 16 }}>
         <div style={{ fontSize: 12, fontWeight: 700, color: "#888", lineHeight: 1.5, marginBottom: 10 }}>
@@ -223,10 +206,10 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
         )}
         {fresh && (
           <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
-            {ALL_ROLES.map((role) => (
-              <div key={role} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                <span style={{ fontSize: 13, fontWeight: 700, color: "#555" }}>{foodLookup[meal[`${role}Food`]]?.name}</span>
-                <span style={{ fontSize: 20, fontWeight: 900, color: MACRO_COLORS[role] }}>{Math.round(result[`${role}FoodGrams`])}g</span>
+            {(result.foods || []).map((f) => (
+              <div key={f.foodId} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <span style={{ fontSize: 13, fontWeight: 700, color: "#555" }}>{f.name}</span>
+                <span style={{ fontSize: 20, fontWeight: 900, color: MACRO_COLORS[f.role] }}>{Math.round(f.grams)}g</span>
               </div>
             ))}
             {(meal.extras || []).filter((ex) => ex.food && Number(ex.grams) > 0).map((ex, i) => (
@@ -235,6 +218,19 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
                 <span style={{ fontSize: 20, fontWeight: 900, color: "#888" }}>{Math.round(Number(ex.grams))}g</span>
               </div>
             ))}
+            {result.achieved && (
+              <div style={{ background: result.exact ? "#f0fdf4" : "#fffbeb", borderRadius: 10, padding: "10px 12px", fontSize: 12, fontWeight: 700, color: "#555", lineHeight: 1.6 }}>
+                {result.exact ? "Hits the meal target: " : "Closest fit with these foods: "}
+                {Math.round(result.achieved.kcal)} cal · {fmt(result.achieved.p)}g protein · {fmt(result.achieved.c)}g carbs · {fmt(result.achieved.f)}g fat
+                {result.achieved.fi > 0 ? ` · ${fmt(result.achieved.fi)}g fiber` : ""}
+                {!result.exact && (
+                  <div>
+                    vs target: protein {result.diff.p >= 0 ? "+" : ""}{fmt(result.diff.p)}g · carbs {result.diff.c >= 0 ? "+" : ""}{fmt(result.diff.c)}g · fat {result.diff.f >= 0 ? "+" : ""}{fmt(result.diff.f)}g.
+                    Add or swap a food if you want it closer — or save as-is.
+                  </div>
+                )}
+              </div>
+            )}
             <button
               onClick={() => {
                 onUpdate({
@@ -244,6 +240,7 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
                     fat: Math.round(result.fatFoodGrams),
                   },
                   solvedAt: Date.now(),
+                  solvedKey: calcKey,
                 });
                 setSavedKey(calcKey);
               }}
@@ -267,7 +264,7 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
         <MacroSection
           key={role}
           macro={role}
-          foods={foods[role]}
+          foods={allFoods}
           foodLookup={foodLookup}
           primaryValue={meal[`${role}Food`]}
           onPrimaryChange={setPrimary(role)}

@@ -5,7 +5,7 @@ import { macroLine } from "./LogPage";
 
 export default function HistoryPage({ days, today, onOpen }) {
   const list = Object.values(days)
-    .filter((d) => d && dayEntries(d).length > 0)
+    .filter((d) => d && d.date <= today && dayEntries(d).length > 0)
     .sort((a, b) => b.date.localeCompare(a.date));
   if (list.length === 0) {
     return <div style={{ textAlign: "center", padding: "24px 20px", color: "#bbb", fontSize: 13 }}>Days you log will show up here.</div>;

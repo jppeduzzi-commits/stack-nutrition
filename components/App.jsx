@@ -11,12 +11,11 @@ import {
 } from "@/lib/db";
 import { loadPerson, rememberPerson } from "@/lib/person";
 import { dateKey, itemsFromMeal, shiftKey } from "@/lib/log";
-import { addMeal, defaultMeals, formatTime, hasFoods, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
+import { addMeal, defaultMeals, hasFoods, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
 import { calculateTargets, computeMealTargets, solveMeal, solveDay } from "@/lib/solver";
 import { FOODS, FOOD_LOOKUP } from "@/lib/foods";
 import DashboardPage from "./DashboardPage";
 import StrategyPage from "./StrategyPage";
-import MealBuilder from "./MealBuilder";
 import LogPage from "./LogPage";
 import MorePage from "./MorePage";
 import NameScreen from "./NameScreen";
@@ -116,9 +115,9 @@ export default function App() {
   const [savedMeals, setSavedMeals] = useState([]); // templates: { id, name, items }
   const [today, setToday] = useState(() => dateKey());
   const [date, setDate] = useState(() => dateKey());
-  const [selectedMealId, setSelectedMealId] = useState(null);
+  const [focusMealId, setFocusMealId] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
-  const [mealFrom, setMealFrom] = useState("log"); // tab the meal builder returns to
+  const [calcKey, setCalcKey] = useState(null); // foods+targets hash at last Calculate day
   const [lastDeleted, setLastDeleted] = useState(null); // { date, entry, planSkipped } for undo
   const saveTimer = useRef(null);
   const pendingPersonSave = useRef(null); // { personId, data } awaiting debounce
@@ -167,6 +166,7 @@ export default function App() {
         if (doc?.targets) setTargets(cleanTargets(doc.targets));
         if (/^\d{2}:\d{2}$/.test(doc?.trainingTime || "")) setTrainingTime(doc.trainingTime);
         if (doc?.carbTiming === "shift" || doc?.carbTiming === "even") setCarbTiming(doc.carbTiming);
+        if (typeof doc?.calcKey === "string") setCalcKey(doc.calcKey);
         if (doc?.phase) setPhase(cleanPhase(doc.phase));
         if (doc?.autoLog != null) setAutoLog(!!doc.autoLog);
         setAutoLogSince(
@@ -259,13 +259,13 @@ export default function App() {
     if (!personId || !loaded) return;
     pendingPersonSave.current = {
       personId,
-      data: { inputs, targets, trainingTime, carbTiming, phase, autoLog, autoLogSince, customFoods, savedMeals },
+      data: { inputs, targets, trainingTime, carbTiming, phase, autoLog, autoLogSince, customFoods, savedMeals, calcKey },
     };
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(flushPersonSave, 500);
     return () => clearTimeout(saveTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personId, loaded, inputs, targets, trainingTime, carbTiming, phase, autoLog, autoLogSince, customFoods, savedMeals]);
+  }, [personId, loaded, inputs, targets, trainingTime, carbTiming, phase, autoLog, autoLogSince, customFoods, savedMeals, calcKey]);
   useEffect(() => {
     const onHide = () => {
       if (document.visibilityState === "hidden") flushPersonSave();
@@ -330,15 +330,9 @@ export default function App() {
       return true;
     });
   })();
-  const foodsWithCustom = {
-    protein: [...FOODS.protein, ...customFoods],
-    carb: [...FOODS.carb, ...customFoods],
-    fat: [...FOODS.fat, ...customFoods],
-    extra: [...FOODS.extra, ...customFoods],
-  };
-
-  // Past days keep the targets they were logged against.
-  const dayTargets = (date !== today && days[date]?.targets) || targets;
+  // Past days keep the targets they were logged against; today and
+  // future days measure against the current targets.
+  const dayTargets = (date < today && days[date]?.targets) || targets;
 
   const setEntry = (d, id, entry) =>
     setDays((prev) => {
@@ -349,12 +343,38 @@ export default function App() {
     });
 
   // Show it right away, put it back if the save fails.
-  const saveEntry = async (entry) => {
+  const saveEntry = async (entry, undo) => {
     const before = days[date]?.entries?.[entry.id];
+    const prevSkipped = days[date]?.planSkipped || {};
     // Hand-editing a plan entry makes it an exception: auto-log leaves it alone.
     if (entry.plan && before && JSON.stringify(before.items) !== JSON.stringify(entry.items)) entry = { ...entry, edited: true };
     setEntry(date, entry.id, entry);
-    if (!(await save(fbSaveEntry(personId, date, dayTargets, entry)))) setEntry(date, entry.id, before);
+    if (!(await save(fbSaveEntry(personId, date, dayTargets, entry)))) return setEntry(date, entry.id, before);
+    // Editing a not-yet-materialized plan preview: Undo restores the
+    // full preview entry exactly.
+    if (undo?.undoEntry) setLastDeleted({ date, entry: undo.undoEntry, planSkipped: prevSkipped, label: undo.label || undo.undoEntry.name });
+  };
+  // Remove a plan meal from one day (today/future preview included)
+  // without touching the plan: planSkipped remembers the exception and
+  // Undo restores the meal. Past days are never skipped this way.
+  const skipMeal = async (meal, previewEntry) => {
+    const prevSkipped = days[date]?.planSkipped || {};
+    const planSkipped = { ...prevSkipped, [meal.id]: true };
+    setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped } }));
+    if (await save(fbSaveDayFields(personId, date, { planSkipped }))) {
+      if (previewEntry) setLastDeleted({ date, entry: previewEntry, planSkipped: prevSkipped, label: meal.name });
+    } else {
+      setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped: prevSkipped } }));
+    }
+  };
+  const restoreMeal = async (mealId) => {
+    const prevSkipped = days[date]?.planSkipped || {};
+    const planSkipped = { ...prevSkipped };
+    delete planSkipped[mealId];
+    setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped } }));
+    if (!(await save(fbSaveDayFields(personId, date, { planSkipped })))) {
+      setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped: prevSkipped } }));
+    }
   };
   const deleteEntry = async (id, label) => {
     const before = days[date]?.entries?.[id];
@@ -394,7 +414,7 @@ export default function App() {
       ...prev,
       [d]: { ...(prev[d] || { date: d }), entries: { ...(prev[d]?.entries || {}), [entry.id]: entry }, planSkipped },
     }));
-    await saveAll([fbSaveEntry(personId, d, d === today ? targets : days[d]?.targets || targets, entry),
+    await saveAll([fbSaveEntry(personId, d, d < today ? days[d]?.targets || targets : targets, entry),
       fbSaveDayFields(personId, d, { planSkipped })]);
   };
 
@@ -450,8 +470,14 @@ export default function App() {
   const daySolution = targets.calories > 0 && meals.some(hasFoods)
     ? solveDay(meals, targets, foodLookup, { trainingTime, carbTiming })
     : null;
-  const effectiveMealTargets = daySolution?.meals?.map((r, i) =>
-    r && !r.error ? { mealP: r.mealP, mealC: r.mealC, mealF: r.mealF } : mealTargetsList[i]) || mealTargetsList;
+  // One Calculate day button: any change to foods, meal shares/times, or
+  // targets since the last calculation marks the day stale.
+  const currentCalcKey = JSON.stringify([
+    targets, trainingTime, carbTiming,
+    meals.map((m) => [m.id, m.name, m.time, m.pctOfDay, m.locked, m.proteinFood, m.carbFood, m.fatFood,
+      (m.extras || []).map((e) => [e.food, e.locked ? e.grams : null, !!e.locked])]),
+  ]);
+  const calcStale = !!daySolution && calcKey !== currentCalcKey;
 
   // Auto-log: the plan logs itself every day from the phase start (or the
   // day auto-log was switched on). Materialized entries are real log
@@ -568,15 +594,37 @@ export default function App() {
   const removeLastMeal = () => {
     const last = meals[meals.length - 1];
     if (hasFoods(last) && !window.confirm(`Remove ${last.name} and the foods in it?`)) return;
-    applyMeals(removeMeal(meals, last.id));
+    deleteMeal(last);
+  };
+  // Delete a meal from the plan entirely: the template goes, untouched
+  // plan entries for today/future days go with it, past days keep the
+  // history they logged.
+  const deleteMeal = (meal) => {
+    applyMeals(removeMeal(meals, meal.id));
+    const writes = [];
+    const nextDays = { ...daysRef.current };
+    let changed = false;
+    for (const [d, day] of Object.entries(nextDays)) {
+      if (!day || d < today) continue;
+      const entries = { ...(day.entries || {}) };
+      let dayChanged = false;
+      for (const e of Object.values(entries)) {
+        if (e.mealId === meal.id && e.plan && !e.edited) {
+          delete entries[e.id];
+          writes.push(fbDeleteEntry(personId, d, e.id));
+          dayChanged = true;
+        }
+      }
+      if (dayChanged) { nextDays[d] = { ...day, entries }; changed = true; }
+    }
+    if (changed) { setDays(nextDays); saveAll(writes); }
   };
   const openMeal = (id) => {
-    setSelectedMealId(id);
-    setMealFrom(activeTab);
-    setActiveTab("meal");
+    setFocusMealId(id);
+    setActiveTab("log");
   };
   const calculateDay = () => {
-    if (!daySolution) return;
+    if (!daySolution || date < today) return;
     applyMeals(meals.map((m, i) => {
       const r = daySolution.meals?.[i];
       if (!r || r.error) return m;
@@ -590,6 +638,34 @@ export default function App() {
         solvedAt: Date.now(),
       };
     }));
+    setCalcKey(currentCalcKey);
+    // Materialize the viewed day (today or a future planning day) from
+    // the solution. Exceptions win: skipped, hand-edited, and manually
+    // logged meals are left exactly as they are.
+    const day = daysRef.current[date];
+    const entries = { ...(day?.entries || {}) };
+    const writes = [];
+    meals.forEach((m, i) => {
+      const items = planItems[i];
+      if (!items || day?.planSkipped?.[m.id]) return;
+      const existing = Object.values(entries).find((e) => e.mealId === m.id && e.plan) ||
+        Object.values(entries).find((e) => e.mealId === m.id);
+      if (existing && (!existing.plan || existing.edited)) return;
+      const entry = {
+        id: existing?.id || `plan_${m.id}`,
+        name: m.name, mealId: m.id, plan: true,
+        loggedAt: existing?.loggedAt || Date.now(),
+        items: items.map((it, idx) => ({ ...it, id: `${m.id}_${idx}_${it.foodId || it.name}` })),
+      };
+      if (JSON.stringify(existing?.items) !== JSON.stringify(entry.items) || existing?.name !== entry.name) {
+        entries[entry.id] = entry;
+        writes.push(fbSaveEntry(personId, date, targets, entry));
+      }
+    });
+    if (writes.length) {
+      setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), targets, entries } }));
+      saveAll(writes);
+    }
   };
   // Switching tabs keeps the old scroll offset otherwise: with the tall
   // bottom padding (keyboard room) Dashboard/More opened mid-blank-page.
@@ -601,10 +677,6 @@ export default function App() {
     setDate(d);
     setActiveTab("log");
   };
-
-  const selectedMealIndex = meals.findIndex((m) => m.id === selectedMealId);
-  const selectedMeal = selectedMealIndex >= 0 ? meals[selectedMealIndex] : null;
-  const selectedMealTargets = selectedMealIndex >= 0 ? mealTargetsList[selectedMealIndex] : null;
 
   if (loadError) {
     return (
@@ -693,23 +765,18 @@ export default function App() {
               onRetryDay={() => { setDayError(false); setDayAttempt((n) => n + 1); }}
               targets={dayTargets}
               meals={meals}
-              mealTargets={effectiveMealTargets}
               daySolution={daySolution}
-              foods={foodsWithCustom}
+              calcStale={calcStale}
+              focusMealId={focusMealId}
               onMealPatch={updateMeal}
               onAddMeal={() => applyMeals(addMeal(meals))}
-              onRemoveLastMeal={removeLastMeal}
+              onDeleteMeal={deleteMeal}
               onSetPct={(id, v) => applyMeals(setPct(meals, id, v))}
               onToggleLock={(id) => applyMeals(toggleLock(meals, id))}
               onSortMeals={() => setMeals(sortMeals)}
               onCalculateDay={calculateDay}
               foodLookup={foodLookup}
               allFoods={allFoods}
-              autoLog={autoLog}
-              savedMeals={savedMeals}
-              yesterday={days[shiftKey(date, -1)]}
-              onSaveTemplate={(t) => setSavedMeals((prev) => [...prev.filter((x) => x.name !== t.name), t])}
-              onDeleteTemplate={(id) => setSavedMeals((prev) => prev.filter((x) => x.id !== id))}
               customFoods={customFoods}
               onAddCustomFood={(f) =>
                 setCustomFoods((prev) => {
@@ -725,7 +792,8 @@ export default function App() {
               onSaveEntry={saveEntry}
               onDeleteEntry={deleteEntry}
               onRemoveEntryItem={removeEntryItem}
-              onEditMeal={openMeal}
+              onSkipMeal={skipMeal}
+              onRestoreMeal={restoreMeal}
             />
           ) : activeTab === "more" ? (
             <MorePage person={person} onSwitch={switchPerson} onDelete={deletePerson} />
@@ -758,30 +826,13 @@ export default function App() {
                 if (v) setAutoLogSince(phase?.startDate > today ? phase.startDate : today);
               }}
             />
-          ) : selectedMeal ? (
-            <>
-              <button onClick={() => setActiveTab(mealFrom)} style={{ background: "none", border: "none", padding: "4px 0 12px", fontSize: 13, fontWeight: 800, color: "#0a0a0a", cursor: "pointer" }}>
-                ‹ Back
-              </button>
-              <MealBuilder
-                meal={selectedMeal}
-                mealTargets={selectedMealTargets}
-                time={formatTime(selectedMeal.time)}
-                foods={foodsWithCustom}
-                foodLookup={foodLookup}
-                onUpdate={(patch) => updateMeal(selectedMeal.id, patch)}
-              />
-              <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", marginTop: 16, textAlign: "center" }}>
-                Food data from USDA FoodData Central, fdc.nal.usda.gov
-              </div>
-            </>
           ) : null}
         </div>
       </main>
 
       <TabBar
-        active={activeTab === "meal" ? mealFrom : activeTab}
-        onChange={setActiveTab}
+        active={activeTab}
+        onChange={(t) => { if (t === "log") setFocusMealId(null); setActiveTab(t); }}
         tabs={[
           { key: "dashboard", label: "Dashboard" },
           { key: "log", label: "Food Log" },

@@ -171,8 +171,8 @@ export default function StrategyPage({
           </button>
         </div>
         <div style={{ fontSize: 11, fontWeight: 600, color: "#888", lineHeight: 1.5, marginBottom: 10 }}>
-          Same meals every day? The plan logs itself from the phase start date. Delete or edit a meal on a
-          given day to log an exception — the plan itself doesn&rsquo;t change.
+          Same meals every day? The plan logs itself from the phase start date. Meals and foods are
+          edited on the Food Log — one sheet, one Calculate day button.
         </div>
         <PhaseFields phase={phase} onChange={onPhaseChange} />
       </section>
@@ -292,7 +292,7 @@ function MealRow({ meal, taken, onSelect, onPatch, onSetPct, onToggleLock, onSor
         </button>
         <div style={{ flex: 1 }} />
         <button onClick={onSelect} style={{ border: "1.5px solid #e8e8e8", background: "#fff", color: "#0a0a0a", borderRadius: 16, padding: "6px 12px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>
-          Foods ›
+          Food Log ›
         </button>
       </div>
     </div>

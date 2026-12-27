@@ -12,6 +12,7 @@ import { curatedMatchForName, matchesQuery, rankFoods } from "@/lib/foods";
 import { makeItem, sumItems } from "@/lib/log";
 import { candidateKcal, historyMatches, latestFoods, picksForMeal } from "@/lib/picks";
 import BarcodeLookup from "./BarcodeLookup";
+import { formatUnitAmount } from "@/lib/units";
 
 const r = Math.round;
 const pill = { border: "1.5px solid #e8e8e8", background: "#fff", borderRadius: 16, padding: "6px 12px", fontSize: 12, fontWeight: 800, color: "#0a0a0a", cursor: "pointer", fontFamily: "inherit", flexShrink: 0 };
@@ -29,6 +30,10 @@ export default function AddFoodSheet({
   const [remote, setRemote] = useState([]);
   const [searching, setSearching] = useState(false);
   const reqRef = useRef(0);
+  const resultsRef = useRef(null);
+  const [justStaged, setJustStaged] = useState(null);
+  useEffect(() => { if (resultsRef.current) resultsRef.current.scrollTop = 0; }, [query, tab]);
+  useEffect(() => { if (!justStaged) return; const t = setTimeout(() => setJustStaged(null), 1400); return () => clearTimeout(t); }, [justStaged]);
 
   const q = query.trim().toLowerCase();
   useEffect(() => {
@@ -52,7 +57,7 @@ export default function AddFoodSheet({
   const seen = new Set(hist.map((c) => String(c.food).toLowerCase()));
   const common = q
     ? rankFoods(allFoods.filter((f) => matchesQuery(f.name, q) && !seen.has(String(f.id).toLowerCase())), q).slice(0, 12)
-        .map((f) => ({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros || null, servingSizeG: f.serving || 100, unit: f.unit || null }))
+        .map((f) => ({ food: f.id, name: f.name, p: f.p, c: f.c, f: f.f, fi: f.fi || 0, micros: f.micros || null, servingSizeG: f.serving || 100, unit: f.unit || null, sizes: f.sizes || null }))
     : [];
   common.forEach((c) => seen.add(String(c.name).toLowerCase()));
   const branded = q.length < 2 ? [] : rankFoods(remote, q)
@@ -67,8 +72,11 @@ export default function AddFoodSheet({
   const dayKcal = Math.round(dayTotals?.kcal || 0);
   const targetKcal = Math.round(targets?.calories || 0);
 
-  const stage = (candidate, grams = candidate.servingSizeG || 100) =>
+  const stage = (candidate, grams = candidate.servingSizeG || 100) => {
     setPlate((prev) => [...prev, { candidate, grams: Math.round(grams) }]);
+    setJustStaged(candidate.food); // visible ✓ feedback on the row tapped
+  };
+  const stagedCount = (food) => plate.filter((p) => p.candidate.food === food).length;
   const unstage = (idx) => setPlate((prev) => prev.filter((_, i) => i !== idx));
   const setPlateGrams = (idx, grams) =>
     setPlate((prev) => prev.map((p, i) => (i === idx ? { ...p, grams: Math.max(0, Math.round(grams) || 0) } : p)));
@@ -85,11 +93,11 @@ export default function AddFoodSheet({
     <div role="dialog" aria-modal="true" aria-label={`Add food to ${mealName}`} onClick={onClose}
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 70, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
       <div onClick={(e) => e.stopPropagation()}
-        style={{ background: "#fff", borderRadius: "20px 20px 0 0", padding: "16px 16px calc(16px + env(safe-area-inset-bottom))", width: "100%", maxWidth: 720, maxHeight: "92dvh", overflowY: "auto", boxSizing: "border-box" }}>
+        style={{ background: "#fff", borderRadius: "20px 20px 0 0", padding: "16px 16px calc(12px + env(safe-area-inset-bottom))", width: "100%", maxWidth: 720, height: "92dvh", display: "flex", flexDirection: "column", boxSizing: "border-box" }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 17, fontWeight: 900 }}>Add to {mealName}</div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#888" }}>Tap + to stage foods, then log them together.</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: "#888" }}>Tap + to add foods to the plate below, then log them together.</div>
           </div>
           <button type="button" aria-label="Close" onClick={onClose}
             style={{ background: "none", border: "none", color: "#888", fontSize: 22, cursor: "pointer", padding: "0 4px", fontFamily: "inherit" }}>×</button>
@@ -101,6 +109,7 @@ export default function AddFoodSheet({
           ))}
         </div>
 
+        <div ref={resultsRef} style={{ flex: 1, overflowY: "auto", minHeight: 0, paddingBottom: 8 }}>
         {detail ? (
           <FoodDetail candidate={detail} targets={targets} dayTotals={dayTotals}
             onBack={() => setDetail(null)}
@@ -123,20 +132,20 @@ export default function AddFoodSheet({
             onStageRecipe={(recipe) => setPlate((prev) => [...prev, ...recipe.items.map((i) => ({ candidate: { food: i.foodId, name: i.name, p: i.p, c: i.c, f: i.f, fi: i.fi || 0, micros: i.micros, servingSizeG: i.grams }, grams: i.grams }))])} />
         ) : (
           <>
-            <input type="text" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+            <input type="text" autoFocus autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
               value={query} onChange={(e) => setQuery(e.target.value)}
               placeholder="Search foods…" aria-label="Search foods"
               style={{ width: "100%", border: "1.5px solid #e8e8e8", borderRadius: 12, padding: "11px 12px", fontSize: 16, fontWeight: 700, outline: "none", background: "#fafafa", marginTop: 10, boxSizing: "border-box", fontFamily: "inherit" }} />
             {!q && picks.length > 0 && (
               <>
                 <div style={sectionLabel}>Picks for {mealName}</div>
-                {picks.map((c) => <CandidateRow key={`pick-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} />)}
+                {picks.map((c) => <CandidateRow key={`pick-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} staged={stagedCount(c.food)} justStaged={justStaged === c.food} />)}
               </>
             )}
             {!q && latest.length > 0 && (
               <>
                 <div style={sectionLabel}>Latest</div>
-                {latest.slice(0, 12).map((c) => <CandidateRow key={`latest-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} />)}
+                {latest.slice(0, 12).map((c) => <CandidateRow key={`latest-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} staged={stagedCount(c.food)} justStaged={justStaged === c.food} />)}
               </>
             )}
             {!q && !picks.length && !latest.length && (
@@ -147,19 +156,19 @@ export default function AddFoodSheet({
             {q && hist.length > 0 && (
               <>
                 <div style={sectionLabel}>From your history</div>
-                {hist.map((c) => <CandidateRow key={`hist-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} />)}
+                {hist.map((c) => <CandidateRow key={`hist-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} staged={stagedCount(c.food)} justStaged={justStaged === c.food} />)}
               </>
             )}
             {q && common.length > 0 && (
               <>
                 <div style={sectionLabel}>Common foods</div>
-                {common.map((c) => <CandidateRow key={`common-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} />)}
+                {common.map((c) => <CandidateRow key={`common-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} staged={stagedCount(c.food)} justStaged={justStaged === c.food} />)}
               </>
             )}
             {q && branded.length > 0 && (
               <>
                 <div style={sectionLabel}>Branded &amp; packaged</div>
-                {branded.map((c) => <CandidateRow key={`brand-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} />)}
+                {branded.map((c) => <CandidateRow key={`brand-${c.food}`} c={c} onStage={() => stage(c)} onDetail={() => setDetail(c)} staged={stagedCount(c.food)} justStaged={justStaged === c.food} />)}
               </>
             )}
             {q && !hist.length && !common.length && !branded.length && (
@@ -169,9 +178,10 @@ export default function AddFoodSheet({
             )}
           </>
         )}
+        </div>
 
         {plate.length > 0 && (
-          <div style={{ marginTop: 16, borderTop: "2px solid #f0f0f0", paddingTop: 10 }}>
+          <div style={{ flexShrink: 0, borderTop: "2px solid #f0f0f0", paddingTop: 10, background: "#fff", maxHeight: "42dvh", overflowY: "auto" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <span style={{ fontSize: 13, fontWeight: 900 }}>Plate · {plate.length} food{plate.length === 1 ? "" : "s"}</span>
               <span style={{ fontSize: 12, fontWeight: 900, background: "#0a0a0a", color: "#fff", borderRadius: 999, padding: "5px 12px" }}>
@@ -183,7 +193,7 @@ export default function AddFoodSheet({
             </div>
             {plate.map(({ candidate, grams }, idx) => (
               <div key={idx} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 0", borderTop: "1px solid #f5f5f5" }}>
-                <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{candidate.name}</span>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{candidate.name}{formatUnitAmount(candidate, grams) ? <span style={{ fontWeight: 900 }}> · {formatUnitAmount(candidate, grams)}</span> : null}</span>
                 <span style={{ fontSize: 11, fontWeight: 700, color: "#888" }}>{candidateKcal(candidate, grams)} cal</span>
                 <input type="number" inputMode="decimal" min="0" value={grams} aria-label={`Grams of ${candidate.name}`}
                   onChange={(e) => setPlateGrams(idx, Number(e.target.value))}
@@ -204,7 +214,7 @@ export default function AddFoodSheet({
   );
 }
 
-function CandidateRow({ c, onStage, onDetail }) {
+function CandidateRow({ c, onStage, onDetail, staged = 0, justStaged = false }) {
   const grams = Math.round(c.servingSizeG || 100);
   const t = sumItems([{ ...c, grams }]);
   return (
@@ -213,13 +223,13 @@ function CandidateRow({ c, onStage, onDetail }) {
         style={{ flex: 1, minWidth: 0, background: "none", border: "none", padding: 0, textAlign: "left", cursor: "pointer", fontFamily: "inherit" }}>
         <span style={{ display: "block", fontSize: 14, fontWeight: 800, color: "#0a0a0a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name}</span>
         <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#999", marginTop: 1 }}>
-          {grams}g{c.unit ? ` · 1 ${c.unit}` : ""} · {r(t.kcal)} cal · {r(t.p)}P {r(t.c)}C {r(t.f)}F
+          {formatUnitAmount(c, grams) ? `${formatUnitAmount(c, grams)} · ${grams}g` : `${grams}g`} · {r(t.kcal)} cal · {r(t.p)}P {r(t.c)}C {r(t.f)}F
           {c.times > 1 ? ` · logged ${c.times}×` : ""}
         </span>
       </button>
       <button type="button" onClick={onStage} aria-label={`Add ${c.name} to plate`}
-        style={{ width: 38, height: 38, borderRadius: 999, border: "none", background: "#0a0a0a", color: "#fff", fontSize: 20, fontWeight: 800, lineHeight: 1, cursor: "pointer", fontFamily: "inherit", flexShrink: 0, touchAction: "manipulation" }}>
-        +
+        style={{ minWidth: 38, height: 38, padding: staged ? "0 10px" : 0, borderRadius: 999, border: "none", background: justStaged ? "#10B981" : "#0a0a0a", color: "#fff", fontSize: staged ? 13 : 20, fontWeight: 900, lineHeight: 1, cursor: "pointer", fontFamily: "inherit", flexShrink: 0, touchAction: "manipulation" }}>
+        {justStaged ? "✓ Added" : staged ? `+ · ${staged}` : "+"}
       </button>
     </div>
   );

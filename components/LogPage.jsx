@@ -7,6 +7,7 @@ import { dayEntries, formatKey, makeItem, mealCopyOptions, newId, parseKey, shif
 import AddFoodSheet from "./AddFoodSheet";
 import ExtraFoodSearch from "./ExtraFoodSearch";
 import MacroSummary from "./MacroSummary";
+import { itemUnitLabel } from "@/lib/units";
 
 // One sheet, MacroFactor-style: compact day totals, one Calculate day
 // button, then a timeline of the day (6 AM-11 PM hourly slots) with
@@ -137,9 +138,20 @@ export default function LogPage({
     }, 60);
   };
 
-  // Add-food sheet: opened from a timeline hour, a meal's + button, or
-  // the bottom search bar (addSignal: { tab, nonce } from App).
+  // ONE way to add food: the inline search inside the meal. A meal's +,
+  // a timeline hour +, and the bottom search bar all expand the meal and
+  // focus that inline search (scan opens its barcode panel). The sheet
+  // remains only as the picks/multi-add surface via commitSheet below.
   const [sheet, setSheet] = useState(null); // { mealId, mealName, hour, tab }
+  const [focusAdd, setFocusAdd] = useState(null); // { mealId, nonce, barcode }
+  const focusMealSearch = (mealId, barcode = false) => {
+    if (!mealId) return;
+    setExpanded((prev) => new Set(prev).add(mealId));
+    setFocusAdd({ mealId, nonce: Date.now(), barcode });
+    setTimeout(() => {
+      document.querySelector(`[data-meal-section="${mealId}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    }, 60);
+  };
   const seenAddSignal = useRef(addSignal?.nonce);
   useEffect(() => {
     if (addSignal && addSignal.nonce !== seenAddSignal.current) {
@@ -147,18 +159,16 @@ export default function LogPage({
       const hour = new Date().getHours();
       const near = [...meals].sort((a, b) =>
         Math.abs(Number(a.time.slice(0, 2)) - hour) - Math.abs(Number(b.time.slice(0, 2)) - hour))[0];
-      setSheet({ mealId: near?.id || null, mealName: near?.name || "meal", hour, tab: addSignal.tab || "search" });
+      if (near) focusMealSearch(near.id, addSignal.tab === "scan");
     }
     // meals read at signal time only
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addSignal]);
   const openSheetForHour = (hour) => {
     const atHour = meals.find((m) => Number(m.time.slice(0, 2)) === hour);
-    setSheet({
-      mealId: atHour?.id || null,
-      mealName: atHour?.name || nameForTime(`${String(hour).padStart(2, "0")}:00`),
-      hour, tab: "search",
-    });
+    if (atHour) { focusMealSearch(atHour.id); return; }
+    const id = onAddMealAtTime(`${String(hour).padStart(2, "0")}:00`);
+    if (id) { setNewMealId(id); focusMealSearch(id); }
   };
   const commitSheet = (items) => {
     if (!sheet || !items.length) return;
@@ -334,7 +344,8 @@ export default function LogPage({
                   autoOpen={focusMealId === s.meal.id}
                   autoRename={newMealId === s.meal.id}
                   onAutoRenameDone={() => setNewMealId(null)}
-                  onAddFood={() => setSheet({ mealId: s.meal.id, mealName: s.meal.name, hour: Number(s.meal.time.slice(0, 2)), tab: "search" })}
+                  onAddFood={() => focusMealSearch(s.meal.id)}
+                  focusAdd={focusAdd?.mealId === s.meal.id ? focusAdd : null}
                 />
               );
             })}
@@ -400,6 +411,7 @@ export default function LogPage({
           onRetry={onRetryPrevDay}
           sections={sections}
           extraEntries={extraEntries}
+          foodLookup={foodLookup}
           onClose={() => setCopyOpen(false)}
           onCopy={(keys, dayCount) => { setCopyOpen(false); onCopyFromPrevDay(keys, dayCount); }}
         />
@@ -553,7 +565,7 @@ function TimingToggle({ carbTiming, onCarbTimingChange, trainingInfo }) {
 // meal that was logged, Select all, and a replace confirmation when a
 // chosen meal already has foods on the viewed day. Copied meals land in
 // the same slots (Breakfast → Breakfast), never one combined blob.
-function CopySheet({ prevLabel, date, today, dateLabel, options, ready, loadError, onRetry, sections, extraEntries, onClose, onCopy }) {
+function CopySheet({ prevLabel, date, today, dateLabel, options, ready, loadError, onRetry, sections, extraEntries, foodLookup, onClose, onCopy }) {
   // null = everything selected (the default, including options that land
   // after the sheet opens while the previous day is still loading).
   const [selected, setSelected] = useState(null);
@@ -662,7 +674,7 @@ function CopySheet({ prevLabel, date, today, dateLabel, options, ready, loadErro
                         {macroLine(sumItems(o.items))}
                       </span>
                       <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "#bbb", marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {o.items.map((i) => `${i.name} ${r(i.grams)}g`).join(" · ")}
+                        {o.items.map((i) => `${i.name} ${itemUnitLabel(i, foodLookup) || `${r(i.grams)}g`}`).join(" · ")}
                       </span>
                     </span>
                   </label>
@@ -788,11 +800,11 @@ function ActionsToolbar({ meals, sections, allFoods, customFoods, savedMeals, on
     if (name?.trim()) onSaveRecipe({ id: newId("recipe"), name: name.trim(), items: items.map((i) => ({ ...i, id: newId("item") })) });
   };
 
-  const modes = [["search", "Search"], ["barcode", "Barcode"], ["custom", "Custom"], ["quick", "Quick add"], ["recipes", "Recipes"]];
+  const modes = [["barcode", "Barcode"], ["custom", "Custom"], ["quick", "Quick add"], ["recipes", "Recipes"]];
   return (
     <section style={{ ...card, padding: "6px 10px" }} aria-label="Add food actions">
       <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "nowrap", overflowX: "auto", paddingBottom: 2 }}>
-        <span style={{ fontSize: 12, fontWeight: 900, flexShrink: 0 }}>Add to</span>
+        <span style={{ fontSize: 12, fontWeight: 900, flexShrink: 0 }}>More ways · add to</span>
         <select value={meal.id} aria-label="Meal to add food to" onChange={(e) => setMealId(e.target.value)}
           style={{ border: "1.5px solid #e8e8e8", borderRadius: 10, padding: "8px 10px", fontSize: 16, fontWeight: 800, background: "#fff", fontFamily: "inherit" }}>
           {meals.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
@@ -899,21 +911,29 @@ function MealMacroChips({ totals }) {
 // Tap the meal name to rename it in place. Enter or tapping away saves;
 // Escape cancels. Free text -- "Pre Workout" / "Post Workout" names are
 // what carb timing reads, so renaming to those just works.
-function InlineName({ meal, onMealPatch, autoRename, onAutoRenameDone }) {
+function InlineName({ meal, onMealPatch, autoRename, onAutoRenameDone, onToggleExpanded, expanded }) {
   // A meal just added from the timeline opens straight into renaming.
   const [draft, setDraft] = useState(autoRename ? meal.name : null); // null = not renaming
   const cancelled = useRef(false);
   if (draft === null) {
     return (
-      <button
-        type="button"
-        aria-label={`Rename ${meal.name}`}
-        title="Tap to rename"
-        onClick={() => { cancelled.current = false; setDraft(meal.name); }}
-        style={{ background: "none", border: "none", padding: "2px 0", fontSize: 15, fontWeight: 900, color: "#0a0a0a", cursor: "pointer", fontFamily: "inherit", textAlign: "left", minHeight: 28 }}
-      >
-        {meal.name}
-      </button>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+        <button
+          type="button"
+          aria-expanded={!!expanded}
+          aria-label={`${expanded ? "Collapse" : "Expand"} ${meal.name}`}
+          title="Tap to expand"
+          onClick={onToggleExpanded}
+          style={{ background: "none", border: "none", padding: "2px 0", fontSize: 15, fontWeight: 900, color: "#0a0a0a", cursor: "pointer", fontFamily: "inherit", textAlign: "left", minHeight: 28 }}
+        >
+          {meal.name}
+        </button>
+        {expanded && (
+          <button type="button" aria-label={`Rename ${meal.name}`} title="Rename"
+            onClick={() => { cancelled.current = false; setDraft(meal.name); }}
+            style={{ background: "none", border: "none", color: "#bbb", fontSize: 13, cursor: "pointer", padding: "2px 4px", fontFamily: "inherit" }}>✎</button>
+        )}
+      </span>
     );
   }
   const commit = () => {
@@ -992,7 +1012,7 @@ function MealSection({
   section, meals, allFoods, foodLookup, customFoods, onAddCustomFood,
   onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem,
   onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen, autoRename, onAutoRenameDone, expanded, onToggleExpanded,
-  index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow, onAddFood,
+  index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow, onAddFood, focusAdd,
 }) {
   const { meal, entry } = section;
   const [editingOverride, setEditingOverride] = useState(null);
@@ -1068,10 +1088,10 @@ function MealSection({
       <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <InlineName meal={meal} onMealPatch={onMealPatch} autoRename={autoRename} onAutoRenameDone={onAutoRenameDone} />
+          <InlineName meal={meal} onMealPatch={onMealPatch} autoRename={autoRename} onAutoRenameDone={onAutoRenameDone} onToggleExpanded={onToggleExpanded} expanded={expanded} />
           <div style={{ fontSize: 11, fontWeight: 600, color: "#888", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {items.length ? macroLine(sumItems(items)) : "Nothing logged yet"}
-            {!expanded && items.length > 0 ? ` · ${items.map((i) => i.name).join(", ")}` : ""}
+            {!expanded && items.length > 0 ? ` · ${items.map((i) => { const u = itemUnitLabel(i, foodLookup); return u ? `${i.name} (${u})` : i.name; }).join(", ")}` : ""}
           </div>
         </div>
         <button type="button" aria-label={`Add food to ${meal.name}`} title={`Add food to ${meal.name}`} onClick={onAddFood}
@@ -1087,10 +1107,12 @@ function MealSection({
       {expanded && (<>
       <div style={{ marginTop: items.length ? 4 : 0 }}>
         {items.map((item) => (
-          <FoodRow key={item.id} item={item} onGrams={(g) => setItemGrams(item, g)} onRemove={() => removeItem(item)} />
+          <FoodRow key={item.id} item={item} foodLookup={foodLookup} onGrams={(g) => setItemGrams(item, g)} onRemove={() => removeItem(item)} />
         ))}
       </div>
       <AddFoodInline
+        key={focusAdd?.nonce || "base"}
+        focusSignal={focusAdd}
         mealName={meal.name}
         hint="Adds to this day."
         allFoods={allFoods}
@@ -1127,7 +1149,7 @@ function MealSection({
 // Ungrouped / extra entries (a snack logged on its own, a second entry for
 // a meal, a meal whose slot was removed): same rows, same editing,
 // delete removes the meal from this day.
-function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem }) {
+function ExtraEntrySection({ entry, allFoods, foodLookup, customFoods, onAddCustomFood, onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem }) {
   const [confirming, setConfirming] = useState(false);
   const addFood = (picked) => {
     const grams = Math.round(picked.servingSizeG || 100);
@@ -1155,6 +1177,7 @@ function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDe
           <FoodRow
             key={item.id}
             item={item}
+            foodLookup={foodLookup}
             onGrams={(g) => onSaveEntry({ ...entry, items: entry.items.map((i) => (i.id === item.id ? { ...i, grams: g } : i)) })}
             onRemove={() => onRemoveEntryItem(entry.id, item.id)}
           />
@@ -1173,14 +1196,16 @@ function ExtraEntrySection({ entry, allFoods, customFoods, onAddCustomFood, onDe
   );
 }
 
-function FoodRow({ item, onGrams, onRemove }) {
+function FoodRow({ item, foodLookup, onGrams, onRemove }) {
   const t = sumItems([item]);
+  const unit = itemUnitLabel(item, foodLookup);
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "3px 0", borderTop: "1px solid #f5f5f5" }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}</div>
         <div style={{ fontSize: 10, fontWeight: 600, color: "#aaa" }}>{macroLine(t)}</div>
       </div>
+      {unit && <span style={{ fontSize: 13, fontWeight: 900, whiteSpace: "nowrap" }}>{unit}</span>}
       <span aria-hidden="true" style={{ fontSize: 11, color: "#bbb" }}>✎</span>
       <GramsField key={item.grams} grams={item.grams} name={item.name} onCommit={onGrams} />
       <span style={{ fontSize: 11, fontWeight: 700, color: "#888" }}>g</span>
@@ -1199,9 +1224,9 @@ function FoodRow({ item, onGrams, onRemove }) {
 // Search + barcode/custom, inside the meal it adds to. Picking a food adds
 // it to this day right away; its grams are edited on its row or set by
 // Calculate day.
-function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood, onDeleteCustomFood, onPick }) {
+function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood, onDeleteCustomFood, onPick, focusSignal }) {
   const [round, setRound] = useState(0);
-  const [customOpen, setCustomOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(!!focusSignal?.barcode);
   const customFormRef = useRef(null);
   const focusCustomForm = () => {
     setCustomOpen(true);
@@ -1212,12 +1237,13 @@ function AddFoodInline({ mealName, hint, allFoods, customFoods, onAddCustomFood,
   };
   const pick = (picked) => {
     onPick(picked);
-    setRound((n) => n + 1);
+    setRound((n) => n + 1); // fresh search, refocused for the next food
   };
   return (
     <div style={{ marginTop: 5 }}>
       <ExtraFoodSearch
         key={round}
+        autoFocus={round > 0 || !!focusSignal}
         localList={allFoods}
         value={null}
         onChange={pick}

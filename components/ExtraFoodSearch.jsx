@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { curatedMatchForName, foodSizesLabel, matchesQuery, rankFoods } from "@/lib/foods";
+import { formatUnitAmount } from "@/lib/units";
 
 const inputStyle = {
   width: "100%",
@@ -26,7 +27,7 @@ const DEBOUNCE_MS = 250;
 // extra. Picking a remote result hands back the *whole* food object
 // (name/p/c/f/servingSizeG) rather than an id, since branded foods aren't
 // in the local foodLookup table the solver otherwise relies on.
-export default function ExtraFoodSearch({ localList, value, onChange, onClear, placeholder }) {
+export default function ExtraFoodSearch({ localList, value, onChange, onClear, placeholder, autoFocus = false }) {
   const selectedLocal = localList.find((f) => f.id === value?.food || f.id === value) || null;
   const [query, setQuery] = useState(selectedLocal ? selectedLocal.name : value?.name || "");
   const [open, setOpen] = useState(false);
@@ -34,6 +35,12 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState(false);
   const containerRef = useRef(null);
+  const inputRef = useRef(null);
+  const resultsRef = useRef(null);
+  // Results always start at the top as you type/delete -- never leave
+  // the list scrolled to the bottom from a previous query.
+  useEffect(() => { if (resultsRef.current) resultsRef.current.scrollTop = 0; }, [query]);
+  useEffect(() => { if (autoFocus) { setOpen(true); const t = setTimeout(() => inputRef.current?.focus({ preventScroll: false }), 80); return () => clearTimeout(t); } }, [autoFocus]);
   const debounceRef = useRef(null);
   const reqIdRef = useRef(0);
 
@@ -125,6 +132,7 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
   return (
     <div ref={containerRef} style={{ position: "relative" }}>
       <input
+        ref={inputRef}
         type="text"
         autoComplete="off"
         autoCorrect="off"
@@ -154,7 +162,7 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
             background: "#fff",
             border: "1.5px solid #e8e8e8",
             borderRadius: 10,
-            maxHeight: "min(280px, 42dvh)",
+            maxHeight: "min(340px, 48dvh)",
             overflowY: "auto",
             zIndex: 20,
             boxShadow: "0 8px 24px rgba(0,0,0,0.08)",
@@ -179,7 +187,7 @@ export default function ExtraFoodSearch({ localList, value, onChange, onClear, p
               </div>
               {localMatches.map((f) => (
                 <div key={f.id} onMouseDown={() => pickLocal(f)} style={resultRowStyle}>
-                  <div>{f.name}</div>
+                  <div>{f.name}{formatUnitAmount(f, f.serving) ? <span style={{ color: "#888", fontWeight: 700 }}> · {formatUnitAmount(f, f.serving)}{f.serving ? ` · ${f.serving}g` : ""}</span> : null}</div>
                   {foodSizesLabel(f) && (
                     <div style={{ fontSize: 11, color: "#bbb", fontWeight: 600, marginTop: 2 }}>
                       {foodSizesLabel(f)}

@@ -105,6 +105,10 @@ function MacroSection({ macro, foods, foodLookup, primaryValue, onPrimaryChange,
                 style={{ ...selectStyle, width: 64 }}
               />
               <span style={{ fontSize: 11, fontWeight: 700, color: "#888" }}>g</span>
+              <button onClick={() => onUpdateExtra(i, { locked: !ex.locked })} title={ex.locked ? "Locked at these grams — tap to let Calculate scale it" : "Calculate scales this food — tap to lock grams"}
+                style={{ background: ex.locked ? "#0a0a0a" : "#fff", color: ex.locked ? "#fff" : "#888", border: "1.5px solid #e8e8e8", borderRadius: 20, padding: "4px 8px", fontSize: 10, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>
+                {ex.locked ? "Locked" : "Auto"}
+              </button>
               <button
                 onClick={() => onRemoveExtra(i)}
                 style={{ background: "none", border: "none", color: "#bbb", fontSize: 17, cursor: "pointer", padding: "0 2px" }}
@@ -241,9 +245,9 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
                 <span style={{ fontSize: 20, fontWeight: 900, color: MACRO_COLORS[f.role] }}>{Math.round(f.grams)}g</span>
               </div>
             ))}
-            {(meal.extras || []).filter((ex) => ex.food && Number(ex.grams) > 0).map((ex, i) => (
+            {(meal.extras || []).filter((ex) => ex.locked && ex.food && Number(ex.grams) > 0).map((ex, i) => (
               <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                <span style={{ fontSize: 13, fontWeight: 700, color: "#555" }}>{ex.name || foodLookup[ex.food]?.name || ex.food} (fixed)</span>
+                <span style={{ fontSize: 13, fontWeight: 700, color: "#555" }}>{ex.name || foodLookup[ex.food]?.name || ex.food} (locked)</span>
                 <span style={{ fontSize: 20, fontWeight: 900, color: "#888" }}>{Math.round(Number(ex.grams))}g</span>
               </div>
             ))}
@@ -272,6 +276,10 @@ export default function MealBuilder({ meal, mealTargets, time, foods, foodLookup
             <button
               onClick={() => {
                 onUpdate({
+                  extras: (meal.extras || []).map((ex, i) => {
+                    const solved = (result.foods || []).find((f) => f.extraIndex === i);
+                    return solved ? { ...ex, grams: Math.round(solved.grams) } : ex;
+                  }),
                   solvedGrams: {
                     protein: Math.round(result.proteinFoodGrams),
                     carb: Math.round(result.carbFoodGrams),

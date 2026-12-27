@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { calculateTargets, experienceStyleDefaults } from "@/lib/solver";
+import { calculateTargets, experienceStyleDefaults, normalizeExperienceStyle } from "@/lib/solver";
 import TargetCalculator from "./TargetCalculator";
 
 const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 14, padding: 16 };
@@ -61,9 +61,9 @@ export default function Onboarding({ today, onDone, onSwitch }) {
   };
   const pickGoal = (key) =>
     setDraft((d) => {
-      // With a style chosen, untouched protein/fat take that style's
-      // defaults for the new goal (beginner fat stays higher, contest
-      // fat drops toward -- never below -- the floor). Without a style,
+      // With a level chosen, untouched protein/fat take that level's
+      // defaults for the new goal (beginner fat stays higher, advanced
+      // fat drops toward -- never below -- the floor). Without a level,
       // just nudge the untouched protein default to match the goal.
       // Typed values are never overwritten either way.
       const defaults = d.experienceStyle
@@ -109,7 +109,7 @@ export default function Onboarding({ today, onDone, onSwitch }) {
         lbm: Math.round(calc.lbm * 10) / 10, lbmMode: draft.lbmMode, phaseType: phase,
         rateLbPerWeek: phase === "maintain" ? 0 : rate, activity: draft.activity,
         proteinRatio: Number(draft.proteinRatio), fatPct: Number(draft.fatPct), fiberG: Number(draft.fiberG),
-        experienceStyle: draft.experienceStyle || "",
+        experienceStyle: normalizeExperienceStyle(draft.experienceStyle),
       },
       targets,
       phase: {
@@ -143,7 +143,7 @@ export default function Onboarding({ today, onDone, onSwitch }) {
         <div style={{ fontSize: 13, fontWeight: 600, color: "#888", lineHeight: 1.5, marginBottom: 14 }}>
           Daily targets first — then add your meals on the Food Log. Each morning, copy yesterday&rsquo;s meals with one tap.
           Protein and fat stay fixed; carbs are the dial you adjust as your rate changes.
-          Pick the style that sounds like you below and protein/fat set themselves — no need to know the numbers.
+          Pick the level that sounds like you below and protein/fat set themselves — no need to know the numbers.
         </div>
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
           {GOALS.map((g) => (

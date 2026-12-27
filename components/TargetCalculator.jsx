@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ACTIVITY_LEVELS, EXPERIENCE_STYLES, calculateTargets, experienceStyleDefaults } from "@/lib/solver";
+import { ACTIVITY_LEVELS, EXPERIENCE_STYLES, calculateTargets, experienceStyleDefaults, normalizeExperienceStyle } from "@/lib/solver";
 
 const inputStyle = {
   width: "100%",
@@ -21,25 +21,23 @@ const PHASES = [
   { key: "gain", label: "Gaining" },
 ];
 
-// Experience / goal style: sets protein + fat defaults so nobody needs
-// to know the numbers. Beginner = higher fat, moderate protein, less
-// strict; athlete = balanced; contest-style = high protein, fat pushed
-// low toward (never below) the fat floor. Labels adapt to the phase;
-// the stored key (inputs.experienceStyle) is the same either way.
+// Experience level: sets protein + fat defaults so nobody needs to
+// know the numbers. Beginner = higher fat, moderate protein, less
+// strict; Intermediate = balanced; Advanced = high protein, fat pushed
+// low toward (never below) the fat floor. The stored key is
+// inputs.experienceStyle; accounts saved under the old names load via
+// normalizeExperienceStyle and save back under the new one.
 const STYLE_COPY = {
   beginner: {
-    cut: "Beginner weight loss",
-    other: "Beginner",
+    label: "Beginner",
     sub: "New to this — more fat for satiety, moderate protein, less strict. Close enough counts.",
   },
-  athlete: {
-    cut: "Athlete fat loss",
-    other: "Athlete",
-    sub: "Training hard — balanced fat and carbs to fuel performance while you lean out.",
+  intermediate: {
+    label: "Intermediate",
+    sub: "Training regularly — balanced fat and carbs to fuel performance while you lean out.",
   },
-  contest: {
-    cut: "Bodybuilder contest-style",
-    other: "Bodybuilder",
+  advanced: {
+    label: "Advanced",
     sub: "Very lean goal — high protein, fat pushed low (never below the minimum). Strict, lean foods required.",
   },
 };
@@ -115,7 +113,7 @@ export default function TargetCalculator({ draft, onChange, hidePhaseSelector = 
   const fatFloorG = calc.lbm > 0 ? Math.round(0.3 * calc.lbm) : 0;
   const t = calc.targets;
   const fmt = (n) => (Number.isFinite(n) && n > 0 ? Math.round(n) : "—");
-  const styleKey = EXPERIENCE_STYLES.some((s) => s.key === draft.experienceStyle) ? draft.experienceStyle : null;
+  const styleKey = normalizeExperienceStyle(draft.experienceStyle) || null;
   const styleDefaults = styleKey ? experienceStyleDefaults(styleKey, { ...draft, phaseType: phaseType || "cut" }) : null;
   const styleBaseFatPct = styleKey
     ? EXPERIENCE_STYLES.find((s) => s.key === styleKey).fatPct[phaseType || "cut"]
@@ -128,6 +126,7 @@ export default function TargetCalculator({ draft, onChange, hidePhaseSelector = 
   // from a previous session survive phase/weight edits).
   const withStyleDefaults = (next, { force = false } = {}) => {
     if (!next.experienceStyle) return next;
+    next = { ...next, experienceStyle: normalizeExperienceStyle(next.experienceStyle) };
     const defaults = experienceStyleDefaults(next.experienceStyle, next);
     if (!defaults) return next;
     const prevDefaults = experienceStyleDefaults(next.experienceStyle, draft);
@@ -203,7 +202,7 @@ export default function TargetCalculator({ draft, onChange, hidePhaseSelector = 
                     textAlign: "left",
                   }}
                 >
-                  <div style={{ fontSize: 13, fontWeight: 900 }}>{phaseType === "cut" || !phaseType ? copy.cut : copy.other}</div>
+                  <div style={{ fontSize: 13, fontWeight: 900 }}>{copy.label}</div>
                   <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.65, marginTop: 1, lineHeight: 1.4 }}>{copy.sub}</div>
                 </button>
               );
@@ -236,7 +235,7 @@ export default function TargetCalculator({ draft, onChange, hidePhaseSelector = 
           />
         )}
         <Field label="Protein (g/lb LBM)" value={draft.proteinRatio} onChange={set("proteinRatio")} step="0.05" placeholder="e.g. 1.2"
-          hint={styleDefaults ? `${STYLE_COPY[styleKey].other.toLowerCase()}: ~${styleDefaults.proteinRatio} suggested — edit freely` : phaseType === "cut" ? "cut: 1.2–1.4 suggested" : phaseType ? "maintain/gain: ~1.0 suggested" : "1.0–1.4 depending on goal"} />
+          hint={styleDefaults ? `${STYLE_COPY[styleKey].label.toLowerCase()}: ~${styleDefaults.proteinRatio} suggested — edit freely` : phaseType === "cut" ? "cut: 1.2–1.4 suggested" : phaseType ? "maintain/gain: ~1.0 suggested" : "1.0–1.4 depending on goal"} />
         <Field label="Fat (% cal)" value={draft.fatPct} onChange={set("fatPct")} placeholder="e.g. 25"
           hint={fatFloorG > 0 ? `minimum ≈ ${fatFloorG}g — not a target, most eat well above` : "minimum ≈ 0.3g/lb LBM — not a target"} />
         <Field label="Fiber (g)" value={draft.fiberG ?? 30} onChange={set("fiberG")} placeholder="e.g. 30" hint={t.calories > 0 ? `~14g/1000 cal ≈ ${Math.round(t.calories * 0.014)}g` : "~14g per 1000 cal"} />
@@ -290,7 +289,7 @@ export default function TargetCalculator({ draft, onChange, hidePhaseSelector = 
             </div>
             {styleDefaults && (
               <div>
-                {phaseType === "cut" || !phaseType ? STYLE_COPY[styleKey].cut : STYLE_COPY[styleKey].other} defaults: protein{" "}
+                {STYLE_COPY[styleKey].label} defaults: protein{" "}
                 {styleDefaults.proteinRatio} g/lb LBM, fat {styleDefaults.fatPct}% of calories
                 {styleDefaults.fatPct > styleBaseFatPct
                   ? ` (raised from ${styleBaseFatPct}% so fat stays above your ${fatFloorG}g minimum)`
@@ -304,7 +303,7 @@ export default function TargetCalculator({ draft, onChange, hidePhaseSelector = 
                 Fat floor ≈ {fatFloorG}g (0.3 g/lb LBM) is a <b>minimum</b> for hormones, not a target — most people
                 should eat well above it. 75–85g of fat is fine for many; just trade carbs to keep calories the same.
                 {t.fatG >= fatFloorG && t.fatG < fatFloorG * 1.15 && (
-                  <> Your {fmt(t.fatG)}g is close to that minimum — contest-style territory, only if that&rsquo;s intentional and sustainable for you.</>
+                  <> Your {fmt(t.fatG)}g is close to that minimum — advanced-level territory, only if that&rsquo;s intentional and sustainable for you.</>
                 )}
               </div>
             )}
@@ -338,7 +337,7 @@ export default function TargetCalculator({ draft, onChange, hidePhaseSelector = 
             )}
           </>
         ) : (
-          "Enter body weight and a body-fat estimate (or LBM) to calculate your baseline. Pick a style above and protein/fat set themselves — the fat floor we'll show is a minimum, not a target; most people eat well above it."
+          "Enter body weight and a body-fat estimate (or LBM) to calculate your baseline. Pick a level above and protein/fat set themselves — the fat floor we'll show is a minimum, not a target; most people eat well above it."
         )}
       </div>
     </div>

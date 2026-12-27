@@ -11,8 +11,8 @@ import {
 } from "@/lib/db";
 import { loadPerson, rememberPerson } from "@/lib/person";
 import { applyUndoToDay, copyItems, dateKey, daySolverInput, mealCopyOptions, newId, shiftKey, solvedDayEntries, undoSnapshot, undoSnapshotMulti } from "@/lib/log";
-import { addMeal, defaultMeals, inferTrainingTime, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
-import { calculateTargets, solveDay } from "@/lib/solver";
+import { addMeal, addMealAtTime, defaultMeals, inferTrainingTime, patchMeal, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
+import { calculateTargets, normalizeExperienceStyle, solveDay } from "@/lib/solver";
 import { FOODS, FOOD_LOOKUP } from "@/lib/foods";
 import DashboardPage from "./DashboardPage";
 import StrategyPage from "./StrategyPage";
@@ -41,6 +41,9 @@ const cleanInputs = (i) => ({
   bodyFatPct: i?.bodyFatPct === "" || i?.bodyFatPct == null ? (i?.bodyFatPct ?? "") : nonNeg(i.bodyFatPct),
   rateLbPerWeek: nonNeg(i?.rateLbPerWeek, 1), proteinRatio: nonNeg(i?.proteinRatio),
   fatPct: nonNeg(i?.fatPct), fiberG: nonNeg(i?.fiberG, 30),
+  // Beginner/Intermediate/Advanced; old saves ("athlete", "contest")
+  // migrate here and are written back under the new name.
+  experienceStyle: normalizeExperienceStyle(i?.experienceStyle),
 });
 const cleanPhase = (p) =>
   p && typeof p === "object"
@@ -540,7 +543,7 @@ export default function App() {
 
   const recalcTargets = (newInputs) => {
     const calc = calculateTargets({ ...newInputs, fiberG: newInputs.fiberG ?? targets.fiberG ?? 30 });
-    setInputs({ ...newInputs, lbm: Math.round(calc.lbm * 10) / 10, calories: calc.calories });
+    setInputs({ ...newInputs, experienceStyle: normalizeExperienceStyle(newInputs.experienceStyle), lbm: Math.round(calc.lbm * 10) / 10, calories: calc.calories });
     setTargets(calc.targets);
   };
 
@@ -553,7 +556,14 @@ export default function App() {
     const writes = [...changed.map((m) => fbSaveMeal(personId, m)), ...gone.map((m) => fbDeleteMeal(personId, m.id))];
     if (writes.length) saveAll(writes);
   };
-  const updateMeal = (id, patch) => applyMeals(meals.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  const updateMeal = (id, patch) => applyMeals(patchMeal(meals, id, patch));
+  // Timeline + button: add a meal at that time, inserted chronologically.
+  // Returns the new meal's id so the Food Log can focus its name.
+  const addMealAt = (time) => {
+    const { meals: next, meal } = addMealAtTime(meals, time);
+    if (meal) applyMeals(next);
+    return meal?.id || null;
+  };
   const removeLastMeal = () => {
     const last = meals[meals.length - 1];
     if (!window.confirm(`Remove ${last.name} from your daily meals? Foods already logged under it stay in your history.`)) return;
@@ -828,7 +838,7 @@ export default function App() {
               backLabel={logReturn?.label}
               onBack={logReturn ? () => { const tab = logReturn.tab; setLogReturn(null); setFocusMealId(null); setActiveTab(tab); } : null}
               onMealPatch={updateMeal}
-              onAddMeal={() => applyMeals(addMeal(meals))}
+              onAddMealAtTime={addMealAt}
               onDeleteMeal={deleteMeal}
               onSetPct={(id, v) => applyMeals(setPct(meals, id, v))}
               onToggleLock={(id) => applyMeals(toggleLock(meals, id))}

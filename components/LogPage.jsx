@@ -8,12 +8,16 @@ import ExtraFoodSearch from "./ExtraFoodSearch";
 import MacroSummary from "./MacroSummary";
 
 // One sheet, MacroFactor-style: compact day totals, one Calculate day
-// button, then each meal once with its foods inline. A day is just the
-// meals and foods logged on it -- there is no meal plan/template. Meal
-// slots (name/time/order/share) are daily layout only; foods belong to
-// days. Calculate day only recalculates grams of foods already on the
-// day; Copy meals is the only way meals move between days. Adding a
-// food adds it to that day, deleting a meal deletes it from that day.
+// button, then a timeline of the day (6 AM-11 PM hourly slots) with
+// each meal at its time and its foods inline. A slot's + adds a meal
+// at that time; changing a meal's time re-sorts meals chronologically,
+// while dragging sets a manual order that holds until the next time
+// change. A day is just the meals and foods logged on it -- there is
+// no meal plan/template. Meal slots (name/time/order/share) are daily
+// layout only; foods belong to days. Calculate day only recalculates
+// grams of foods already on the day; Copy meals is the only way meals
+// move between days. Adding a food adds it to that day, deleting a
+// meal deletes it from that day, and a timeline + re-adds one.
 const card = { background: "#fff", border: "1.5px solid #e8e8e8", borderRadius: 16, padding: "14px", boxShadow: "0 1px 3px rgba(0,0,0,0.04)" };
 const pill = { border: "1.5px solid #e8e8e8", background: "#fff", borderRadius: 16, padding: "6px 12px", fontSize: 12, fontWeight: 800, color: "#0a0a0a", cursor: "pointer", flexShrink: 0, fontFamily: "inherit" };
 const dark = { ...pill, background: "#0a0a0a", borderColor: "#0a0a0a", color: "#fff" };
@@ -29,7 +33,7 @@ export function macroLine(t) {
 export default function LogPage({
   date, today, onDateChange, day, ready, dayError, onRetryDay, targets, meals, daySolution, dayHasFood,
   foodLookup, allFoods, saving, calcStale, onCalculateDay, onSaveEntry, onDeleteEntry,
-  onRemoveEntryItem, onMealPatch, onAddMeal, onDeleteMeal,
+  onRemoveEntryItem, onMealPatch, onAddMealAtTime, onDeleteMeal,
   onSetPct, onToggleLock, customFoods, onAddCustomFood, onDeleteCustomFood, focusMealId, onBack, backLabel,
   savedMeals, onSaveRecipe, onDeleteRecipe,
   prevDay, prevDayReady, prevDayError, onRetryPrevDay, onCopyFromPrevDay, copySignal,
@@ -110,6 +114,20 @@ export default function LogPage({
     const to = index + dir;
     if (to < 0 || to >= meals.length) return;
     onReorderMeals(moveMeal(meals, index, to));
+  };
+
+  // Timeline + : the meal lands at that time, already sorted into place,
+  // with its name open for inline renaming and the card scrolled to the
+  // top of the view so the keyboard covers neither the name nor the
+  // add-food search right below it.
+  const [newMealId, setNewMealId] = useState(null);
+  const addAtTime = (time) => {
+    const id = onAddMealAtTime(time);
+    if (!id) return;
+    setNewMealId(id);
+    setTimeout(() => {
+      document.querySelector(`[data-meal-section="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    }, 60);
   };
 
   return (
@@ -206,39 +224,65 @@ export default function LogPage({
             </div>
           )}
 
-          {displaySections.map((s) => {
-            const index = sections.findIndex((x) => x.meal.id === s.meal.id);
-            return (
-            <MealSection
-              key={s.meal.id}
-              section={s}
-              index={index}
-              isFirst={index === 0}
-              isLast={index === sections.length - 1}
-              dragging={drag?.id === s.meal.id}
-              sectionRef={(el) => { if (el) sectionRefs.current.set(s.meal.id, el); else sectionRefs.current.delete(s.meal.id); }}
-              onDragStart={startDrag}
-              onDragMove={moveDrag}
-              onDragEnd={endDrag}
-              onMoveByArrow={moveByArrow}
-              meals={meals}
-              allFoods={allFoods}
-              foodLookup={foodLookup}
-              customFoods={customFoods || []}
-              onAddCustomFood={onAddCustomFood}
-              onDeleteCustomFood={onDeleteCustomFood}
-              onSaveEntry={onSaveEntry}
-              onDeleteEntry={onDeleteEntry}
-              onRemoveEntryItem={onRemoveEntryItem}
-              onMealPatch={onMealPatch}
-              onDeleteMeal={onDeleteMeal}
-              onSetPct={onSetPct}
-              onToggleLock={onToggleLock}
-              autoOpen={focusMealId === s.meal.id}
-            />
-            );
-          })}
+          <div style={{ fontSize: 11, fontWeight: 600, color: "#aaa", lineHeight: 1.5 }}>
+            Tap <b>+</b> at a time to add a meal there. Tap a meal&rsquo;s time to change it — meals re-sort by
+            time. Drag the ⠿ handle for a manual order.
+            {meals.length >= MAX_MEALS ? ` ${MAX_MEALS} meals is the max — remove one (Edit) to add another.` : ""}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column" }} aria-label="Day timeline">
+            {buildTimeline(displaySections).map((item) => {
+              if (item.type === "slot") {
+                return (
+                  <TimelineSlot
+                    key={`slot-${item.hour}`}
+                    hour={item.hour}
+                    isNow={date === today && item.hour === new Date().getHours()}
+                    disabled={meals.length >= MAX_MEALS}
+                    onAdd={() => addAtTime(`${String(item.hour).padStart(2, "0")}:00`)}
+                  />
+                );
+              }
+              const s = item.section;
+              const index = sections.findIndex((x) => x.meal.id === s.meal.id);
+              return (
+                <MealSection
+                  key={s.meal.id}
+                  section={s}
+                  index={index}
+                  isFirst={index === 0}
+                  isLast={index === sections.length - 1}
+                  dragging={drag?.id === s.meal.id}
+                  sectionRef={(el) => { if (el) sectionRefs.current.set(s.meal.id, el); else sectionRefs.current.delete(s.meal.id); }}
+                  onDragStart={startDrag}
+                  onDragMove={moveDrag}
+                  onDragEnd={endDrag}
+                  onMoveByArrow={moveByArrow}
+                  meals={meals}
+                  allFoods={allFoods}
+                  foodLookup={foodLookup}
+                  customFoods={customFoods || []}
+                  onAddCustomFood={onAddCustomFood}
+                  onDeleteCustomFood={onDeleteCustomFood}
+                  onSaveEntry={onSaveEntry}
+                  onDeleteEntry={onDeleteEntry}
+                  onRemoveEntryItem={onRemoveEntryItem}
+                  onMealPatch={onMealPatch}
+                  onDeleteMeal={onDeleteMeal}
+                  onSetPct={onSetPct}
+                  onToggleLock={onToggleLock}
+                  autoOpen={focusMealId === s.meal.id}
+                  autoRename={newMealId === s.meal.id}
+                  onAutoRenameDone={() => setNewMealId(null)}
+                />
+              );
+            })}
+          </div>
 
+          {extraEntries.length > 0 && (
+            <div style={{ fontSize: 10, fontWeight: 800, color: "#bbb", letterSpacing: "0.08em", textTransform: "uppercase" }}>
+              Other entries this day
+            </div>
+          )}
           {extraEntries.map((e) => (
             <ExtraEntrySection
               key={e.id}
@@ -254,13 +298,6 @@ export default function LogPage({
             />
           ))}
 
-          <button
-            onClick={onAddMeal}
-            disabled={meals.length >= MAX_MEALS}
-            style={{ ...pill, alignSelf: "center", padding: "9px 18px", opacity: meals.length >= MAX_MEALS ? 0.3 : 1 }}
-          >
-            + Add meal
-          </button>
           {Math.abs(pctSum(meals) - 100) > 0.05 && (
             <div style={{ fontSize: 11, fontWeight: 800, color: "#E4574C", textAlign: "center" }}>
               Meal shares add to {r(pctSum(meals))}% — open a meal&rsquo;s Edit to adjust them to 100%.
@@ -286,6 +323,70 @@ export default function LogPage({
           onCopy={(keys, dayCount) => { setCopyOpen(false); onCopyFromPrevDay(keys, dayCount); }}
         />
       )}
+    </div>
+  );
+}
+
+// The day as a timeline: hourly slots 6 AM-11 PM, each meal shown at
+// its time (a 3:30 PM meal sits under the 3 PM slot, above 4 PM).
+// Sections arrive in display order -- chronological after any time
+// change, or the hand-dragged manual order -- and slots are emitted
+// monotonically around them, so a manual order is never overridden by
+// the timeline itself. Meals before 6 AM / after 11 PM sit above the
+// first / below the last slot.
+const TIMELINE_HOURS = Array.from({ length: 18 }, (_, i) => i + 6); // 6..23
+
+function buildTimeline(displaySections) {
+  const items = [];
+  let slot = 0;
+  const emitSlotsThrough = (hour) => {
+    while (slot < TIMELINE_HOURS.length && TIMELINE_HOURS[slot] <= hour) {
+      items.push({ type: "slot", hour: TIMELINE_HOURS[slot] });
+      slot += 1;
+    }
+  };
+  for (const section of displaySections) {
+    const hour = Number(String(section.meal.time || "").slice(0, 2));
+    if (Number.isFinite(hour)) emitSlotsThrough(hour);
+    items.push({ type: "meal", section });
+  }
+  emitSlotsThrough(23);
+  return items;
+}
+
+// One hourly slot: time label, hairline, and a + that adds a meal at
+// exactly that time (tap the meal's time afterwards for :30 etc.).
+// Slim on purpose -- 18 of these share the page with the meal cards.
+function TimelineSlot({ hour, isNow, disabled, onAdd }) {
+  const label = formatTime(`${String(hour).padStart(2, "0")}:00`);
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
+      <span
+        style={{
+          width: 62, flexShrink: 0, textAlign: "right", fontSize: 11,
+          fontWeight: isNow ? 900 : 700, color: isNow ? "#0a0a0a" : "#bbb",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {isNow ? "● " : ""}{label}
+      </span>
+      <span aria-hidden="true" style={{ flex: 1, borderTop: `1px solid ${isNow ? "#0a0a0a" : "#e8e8e8"}` }} />
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onAdd}
+        aria-label={`Add meal at ${label}`}
+        title={disabled ? `${MAX_MEALS} meals is the max` : `Add meal at ${label}`}
+        style={{
+          width: 30, height: 30, flexShrink: 0, borderRadius: 999,
+          border: "1.5px solid #e8e8e8", background: "#fff", color: "#0a0a0a",
+          fontSize: 17, fontWeight: 800, lineHeight: 1, cursor: "pointer",
+          fontFamily: "inherit", touchAction: "manipulation",
+          opacity: disabled ? 0.25 : 1, padding: 0,
+        }}
+      >
+        +
+      </button>
     </div>
   );
 }
@@ -676,8 +777,9 @@ function MealMacroChips({ totals }) {
 // Tap the meal name to rename it in place. Enter or tapping away saves;
 // Escape cancels. Free text -- "Pre Workout" / "Post Workout" names are
 // what carb timing reads, so renaming to those just works.
-function InlineName({ meal, onMealPatch }) {
-  const [draft, setDraft] = useState(null); // null = not renaming
+function InlineName({ meal, onMealPatch, autoRename, onAutoRenameDone }) {
+  // A meal just added from the timeline opens straight into renaming.
+  const [draft, setDraft] = useState(autoRename ? meal.name : null); // null = not renaming
   const cancelled = useRef(false);
   if (draft === null) {
     return (
@@ -695,6 +797,7 @@ function InlineName({ meal, onMealPatch }) {
   const commit = () => {
     const name = draft.trim().slice(0, 40);
     setDraft(null);
+    onAutoRenameDone?.();
     if (!cancelled.current && name && name !== meal.name) onMealPatch(meal.id, { name });
   };
   return (
@@ -716,31 +819,48 @@ function InlineName({ meal, onMealPatch }) {
 }
 
 // Tap the time on the rail to change it with the native time picker.
-// Order is explicit (dragging), so retiming a meal doesn't move it.
+// The change commits when the picker closes (blur/Enter) -- committing
+// mid-pick would re-sort the list and yank the card out from under the
+// picker. On commit the meal moves to its chronological place and is
+// scrolled back into view so it isn't lost.
 function InlineTime({ meal, onMealPatch }) {
-  const [editing, setEditing] = useState(false);
-  if (!editing) {
+  const [draft, setDraft] = useState(null); // null = not editing
+  const cancelled = useRef(false);
+  if (draft === null) {
     return (
       <button
         type="button"
         aria-label={`Change ${meal.name} time, currently ${formatTime(meal.time)}`}
-        title="Tap to change time"
-        onClick={() => setEditing(true)}
+        title="Tap to change time — meals re-sort by time"
+        onClick={() => { cancelled.current = false; setDraft(meal.time); }}
         style={{ background: "none", border: "none", padding: "2px 0", fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", minHeight: 28 }}
       >
         {formatTime(meal.time)}
       </button>
     );
   }
+  const commit = () => {
+    const time = draft;
+    setDraft(null);
+    if (!cancelled.current && /^\d{2}:\d{2}$/.test(time || "") && time !== meal.time) {
+      onMealPatch(meal.id, { time });
+      setTimeout(() => {
+        document.querySelector(`[data-meal-section="${meal.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      }, 60);
+    }
+  };
   return (
     <input
       type="time"
-      value={meal.time}
+      value={draft}
       autoFocus
       aria-label={`${meal.name} time`}
-      onChange={(e) => { if (e.target.value) onMealPatch(meal.id, { time: e.target.value }); }}
-      onBlur={() => setEditing(false)}
-      onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") e.target.blur(); }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.target.blur();
+        if (e.key === "Escape") { cancelled.current = true; e.target.blur(); }
+      }}
       style={{ border: "1.5px solid #0a0a0a", borderRadius: 8, padding: "3px 2px", fontSize: 16, fontWeight: 700, background: "#fff", outline: "none", fontFamily: "inherit", width: 96, boxSizing: "border-box", position: "relative", zIndex: 3, boxShadow: "0 4px 14px rgba(0,0,0,0.15)" }}
     />
   );
@@ -749,7 +869,7 @@ function InlineTime({ meal, onMealPatch }) {
 function MealSection({
   section, meals, allFoods, foodLookup, customFoods, onAddCustomFood,
   onDeleteCustomFood, onSaveEntry, onDeleteEntry, onRemoveEntryItem,
-  onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen,
+  onMealPatch, onDeleteMeal, onSetPct, onToggleLock, autoOpen, autoRename, onAutoRenameDone,
   index, isFirst, isLast, dragging, sectionRef, onDragStart, onDragMove, onDragEnd, onMoveByArrow,
 }) {
   const { meal, entry } = section;
@@ -786,8 +906,9 @@ function MealSection({
   return (
     <section
       ref={sectionRef}
+      data-meal-section={meal.id}
       style={{
-        ...card, display: "flex", gap: 10,
+        ...card, display: "flex", gap: 10, margin: "5px 0", scrollMarginTop: 12,
         ...(dragging ? { opacity: 0.85, boxShadow: "0 10px 28px rgba(0,0,0,0.18)", borderColor: "#0a0a0a", position: "relative", zIndex: 2 } : {}),
       }}
     >
@@ -822,7 +943,7 @@ function MealSection({
       <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <InlineName meal={meal} onMealPatch={onMealPatch} />
+          <InlineName meal={meal} onMealPatch={onMealPatch} autoRename={autoRename} onAutoRenameDone={onAutoRenameDone} />
           <div style={{ fontSize: 11, fontWeight: 600, color: "#888" }}>
             {items.length ? macroLine(sumItems(items)) : "Nothing logged yet"}
           </div>
@@ -1022,7 +1143,8 @@ function MealEdit({ meal, meals, hasEntry, onDeleteThisDay, onRemoveMealSlot, on
   return (
     <div style={{ marginTop: 10, borderTop: "1px solid #f0f0f0", paddingTop: 10, display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", lineHeight: 1.5 }}>
-        Tap the meal name or its time to change them. Drag the ⠿ handle (or use ↑ ↓) to reorder.
+        Tap the meal name to rename it, or its time to change it — changing a time re-sorts meals by time.
+        Drag the ⠿ handle (or use ↑ ↓) for a manual order; it holds until a time changes.
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         <PctField key={meal.pctOfDay} value={meal.pctOfDay} name={meal.name} onCommit={(v) => onSetPct(meal.id, v)} />

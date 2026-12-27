@@ -10,7 +10,7 @@ import {
   fbLoadSteps, fbSaveSteps, fbDeleteSteps, fbLoadPhotos, fbSavePhoto, fbDeletePhoto, withTimeout,
 } from "@/lib/db";
 import { loadPerson, rememberPerson } from "@/lib/person";
-import { dateKey, itemsFromMeal, shiftKey } from "@/lib/log";
+import { applyUndoToDay, dateKey, itemsFromMeal, shiftKey, undoSnapshot } from "@/lib/log";
 import { addMeal, defaultMeals, hasFoods, removeMeal, setPct, sortMeals, toggleLock, upgradeMeals } from "@/lib/meals";
 import { calculateTargets, computeMealTargets, solveMeal, solveDay } from "@/lib/solver";
 import { FOODS, FOOD_LOOKUP } from "@/lib/foods";
@@ -118,7 +118,7 @@ export default function App() {
   const [focusMealId, setFocusMealId] = useState(null);
   const [activeTab, setActiveTab] = useState("dashboard");
   const [calcKey, setCalcKey] = useState(null); // foods+targets hash at last Calculate day
-  const [lastDeleted, setLastDeleted] = useState(null); // { date, entry, planSkipped } for undo
+  const [lastDeleted, setLastDeleted] = useState(null); // undoSnapshot: exact prior entry state (beforeEntry null = preview)
   const saveTimer = useRef(null);
   const pendingPersonSave = useRef(null); // { personId, data } awaiting debounce
   const autoLogFirstRun = useRef(true);
@@ -350,9 +350,10 @@ export default function App() {
     if (entry.plan && before && JSON.stringify(before.items) !== JSON.stringify(entry.items)) entry = { ...entry, edited: true };
     setEntry(date, entry.id, entry);
     if (!(await save(fbSaveEntry(personId, date, dayTargets, entry)))) return setEntry(date, entry.id, before);
-    // Editing a not-yet-materialized plan preview: Undo restores the
-    // full preview entry exactly.
-    if (undo?.undoEntry) setLastDeleted({ date, entry: undo.undoEntry, planSkipped: prevSkipped, label: undo.label || undo.undoEntry.name });
+    // Editing a not-yet-materialized plan preview: Undo must revert to
+    // no entry at all (beforeEntry null), not save the preview as a
+    // logged meal. Snapshot whatever was there before this edit.
+    if (undo?.undoEntry) setLastDeleted(undoSnapshot(date, entry.id, before || null, prevSkipped, undo.label || undo.undoEntry.name));
   };
   // Remove a plan meal from one day (today/future preview included)
   // without touching the plan: planSkipped remembers the exception and
@@ -362,7 +363,7 @@ export default function App() {
     const planSkipped = { ...prevSkipped, [meal.id]: true };
     setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped } }));
     if (await save(fbSaveDayFields(personId, date, { planSkipped }))) {
-      if (previewEntry) setLastDeleted({ date, entry: previewEntry, planSkipped: prevSkipped, label: meal.name });
+      if (previewEntry) setLastDeleted(undoSnapshot(date, previewEntry.id, days[date]?.entries?.[previewEntry.id] || null, prevSkipped, meal.name));
     } else {
       setDays((prev) => ({ ...prev, [date]: { ...(prev[date] || { date }), entries: prev[date]?.entries || {}, planSkipped: prevSkipped } }));
     }
@@ -382,7 +383,7 @@ export default function App() {
     setEntry(date, id, null);
     const ok = await save(fbDeleteEntry(personId, date, id));
     if (!ok) return setEntry(date, id, before);
-    if (before) setLastDeleted({ date, entry: before, planSkipped: prevSkipped, label: label || before.name });
+    if (before) setLastDeleted(undoSnapshot(date, id, before, prevSkipped, label || before.name));
     // Deleting a plan meal is an exception for that day only.
     if (before?.plan && before.mealId) {
       const planSkipped = { ...prevSkipped, [before.mealId]: true };
@@ -391,8 +392,8 @@ export default function App() {
     }
   };
   // Removing one food from an entry (grouped meal or single ungrouped
-  // food alike) is undoable: lastDeleted keeps the whole original entry,
-  // so Undo restores it exactly, plan flags included.
+  // food alike) is undoable: the snapshot keeps the whole original
+  // entry, so Undo restores it exactly, plan flags included.
   const removeEntryItem = async (entryId, itemId) => {
     const before = days[date]?.entries?.[entryId];
     if (!before) return;
@@ -404,18 +405,23 @@ export default function App() {
     const next = { ...before, items: before.items.filter((i) => i.id !== itemId), ...(before.plan ? { edited: true } : {}) };
     setEntry(date, entryId, next);
     if (!(await save(fbSaveEntry(personId, date, dayTargets, next)))) return setEntry(date, entryId, before);
-    setLastDeleted({ date, entry: before, planSkipped: prevSkipped, label: item.name });
+    setLastDeleted(undoSnapshot(date, entryId, before, prevSkipped, item.name));
   };
   const undoDelete = async () => {
     if (!lastDeleted) return;
-    const { date: d, entry, planSkipped } = lastDeleted;
+    const snapshot = lastDeleted;
+    const { date: d, entryId, beforeEntry, planSkipped } = snapshot;
     setLastDeleted(null);
-    setDays((prev) => ({
-      ...prev,
-      [d]: { ...(prev[d] || { date: d }), entries: { ...(prev[d]?.entries || {}), [entry.id]: entry }, planSkipped },
-    }));
-    await saveAll([fbSaveEntry(personId, d, d < today ? days[d]?.targets || targets : targets, entry),
-      fbSaveDayFields(personId, d, { planSkipped })]);
+    // Restore the exact prior state: an entry that existed comes back
+    // with its original flags; a plan preview goes back to no entry at
+    // all, so nothing counts as eaten and no EDITED flag remains.
+    setDays((prev) => ({ ...prev, [d]: applyUndoToDay(prev[d], snapshot) }));
+    await saveAll([
+      beforeEntry
+        ? fbSaveEntry(personId, d, d < today ? days[d]?.targets || targets : targets, beforeEntry)
+        : fbDeleteEntry(personId, d, entryId),
+      fbSaveDayFields(personId, d, { planSkipped }),
+    ]);
   };
 
   const putWeight = (d, lb) =>
@@ -741,10 +747,10 @@ export default function App() {
       )}
 
       {lastDeleted && (
-        <div style={{ flexShrink: 0, background: "#0a0a0a", color: "#fff", padding: "10px 20px", fontSize: 13, fontWeight: 700, display: "flex", justifyContent: "center", gap: 16, alignItems: "center" }}>
-          <span>Removed {lastDeleted.label || lastDeleted.entry.name}.</span>
-          <button onClick={undoDelete} style={{ background: "none", border: "none", color: "#7ee2b8", fontSize: 13, fontWeight: 900, cursor: "pointer", fontFamily: "inherit" }}>Undo</button>
-          <button onClick={() => setLastDeleted(null)} aria-label="Dismiss" style={{ background: "none", border: "none", color: "#aaa", fontSize: 15, cursor: "pointer" }}>×</button>
+        <div style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: 84, zIndex: 50, background: "#0a0a0a", color: "#fff", padding: "10px 18px", borderRadius: 14, boxShadow: "0 8px 24px rgba(0,0,0,0.25)", fontSize: 13, fontWeight: 700, display: "flex", justifyContent: "center", gap: 16, alignItems: "center", maxWidth: "calc(100vw - 32px)", whiteSpace: "nowrap" }}>
+          <span>Removed {lastDeleted.label || lastDeleted.beforeEntry?.name || "meal"}.</span>
+          <button type="button" onClick={undoDelete} style={{ background: "none", border: "none", color: "#7ee2b8", fontSize: 13, fontWeight: 900, cursor: "pointer", fontFamily: "inherit" }}>Undo</button>
+          <button type="button" onClick={() => setLastDeleted(null)} aria-label="Dismiss" style={{ background: "none", border: "none", color: "#aaa", fontSize: 15, cursor: "pointer" }}>×</button>
         </div>
       )}
 

@@ -939,7 +939,6 @@ export default function App() {
       )}
       <TabBar
         active={activeTab}
-        onCenter={() => { setLogReturn(null); setActiveTab("log"); setAddSignal({ tab: "search", nonce: Date.now() }); }}
         onChange={(t) => { setLogReturn(null); if (t === "log") setFocusMealId(null); setActiveTab(t); }}
         tabs={[
           { key: "dashboard", label: "Dashboard" },

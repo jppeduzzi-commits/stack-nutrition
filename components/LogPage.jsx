@@ -283,70 +283,44 @@ export default function LogPage({
           )}
 
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, fontWeight: 600, color: "#aaa" }}>
-            <span style={{ flex: 1 }}>Tap a meal to expand. <b>+</b> adds a meal at that time.</span>
+            <span style={{ flex: 1 }}>Tap a meal to expand.</span>
             <button type="button" onClick={() => setExpanded(new Set(meals.map((m) => m.id)))}
               style={{ background: "none", border: "none", padding: "4px 2px", fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit" }}>Expand all</button>
             <button type="button" onClick={() => setExpanded(new Set())}
               style={{ background: "none", border: "none", padding: "4px 2px", fontSize: 11, fontWeight: 800, color: "#888", cursor: "pointer", fontFamily: "inherit" }}>Collapse all</button>
           </div>
-          <div style={{ display: "flex", flexDirection: "column" }} aria-label="Day timeline">
-            {buildTimeline(displaySections).map((item) => {
-              if (item.type === "slots") {
-                const key = item.hours.join("-");
-                if (item.hours.length > 1 && !expandedSlots.has(key)) {
-                  return (
-                    <CollapsedSlots key={`slots-${key}`} hours={item.hours}
-                      onExpand={() => setExpandedSlots((prev) => new Set(prev).add(key))} />
-                  );
-                }
-                return item.hours.map((hour) => (
-                  <TimelineSlot
-                    key={`slot-${hour}`}
-                    hour={hour}
-                    isNow={date === today && hour === new Date().getHours()}
-                    disabled={meals.length >= MAX_MEALS}
-                    onAdd={() => openSheetForHour(hour)}
-                  />
-                ));
-              }
-              const s = item.section;
+          <div style={{ display: "flex", flexDirection: "column" }} aria-label="Meals">
+            {[...displaySections].sort((a,b)=>String(a.meal.time).localeCompare(String(b.meal.time))).map((s, pos, arr) => {
               const index = sections.findIndex((x) => x.meal.id === s.meal.id);
+              const prev = arr[pos-1];
+              const gap = prev ? mealGap(prev.meal, s.meal) : null;
               return (
-                <MealSection
-                  key={s.meal.id}
-                  section={s}
-                  index={index}
-                  isFirst={index === 0}
-                  isLast={index === sections.length - 1}
-                  dragging={drag?.id === s.meal.id}
-                  sectionRef={(el) => { if (el) sectionRefs.current.set(s.meal.id, el); else sectionRefs.current.delete(s.meal.id); }}
-                  onDragStart={startDrag}
-                  onDragMove={moveDrag}
-                  onDragEnd={endDrag}
-                  onMoveByArrow={moveByArrow}
-                  meals={meals}
-                  allFoods={allFoods}
-                  foodLookup={foodLookup}
-                  customFoods={customFoods || []}
-                  onAddCustomFood={onAddCustomFood}
-                  onDeleteCustomFood={onDeleteCustomFood}
-                  onSaveEntry={onSaveEntry}
-                  onDeleteEntry={onDeleteEntry}
-                  onRemoveEntryItem={onRemoveEntryItem}
-                  onMealPatch={onMealPatch}
-                  onDeleteMeal={onDeleteMeal}
-                  onSetPct={onSetPct}
-                  onToggleLock={onToggleLock}
-                  expanded={expanded.has(s.meal.id) || focusMealId === s.meal.id}
-                  onToggleExpanded={() => toggleExpanded(s.meal.id)}
-                  autoOpen={focusMealId === s.meal.id}
-                  autoRename={newMealId === s.meal.id}
-                  onAutoRenameDone={() => setNewMealId(null)}
-                  onAddFood={() => focusMealSearch(s.meal.id)}
-                  focusAdd={focusAdd?.mealId === s.meal.id ? focusAdd : null}
-                />
+                <div key={s.meal.id}>
+                  {gap && <div style={{ textAlign: "center", fontSize: 11, fontWeight: 700, color: "#aaa", padding: "3px 0" }}>{gap} after {prev.meal.name}</div>}
+                  <MealSection
+                    section={s} index={index} isFirst={index === 0} isLast={index === sections.length - 1}
+                    dragging={drag?.id === s.meal.id}
+                    sectionRef={(el) => { if (el) sectionRefs.current.set(s.meal.id, el); else sectionRefs.current.delete(s.meal.id); }}
+                    onDragStart={startDrag} onDragMove={moveDrag} onDragEnd={endDrag} onMoveByArrow={moveByArrow}
+                    meals={meals} allFoods={allFoods} foodLookup={foodLookup} customFoods={customFoods || []}
+                    onAddCustomFood={onAddCustomFood} onDeleteCustomFood={onDeleteCustomFood}
+                    onSaveEntry={onSaveEntry} onDeleteEntry={onDeleteEntry} onRemoveEntryItem={onRemoveEntryItem}
+                    onMealPatch={onMealPatch} onDeleteMeal={onDeleteMeal} onSetPct={onSetPct} onToggleLock={onToggleLock}
+                    expanded={expanded.has(s.meal.id) || focusMealId === s.meal.id}
+                    onToggleExpanded={() => toggleExpanded(s.meal.id)}
+                    autoOpen={focusMealId === s.meal.id} autoRename={newMealId === s.meal.id}
+                    onAutoRenameDone={() => setNewMealId(null)}
+                    onAddFood={() => focusMealSearch(s.meal.id)}
+                    focusAdd={focusAdd?.mealId === s.meal.id ? focusAdd : null}
+                  />
+                </div>
               );
             })}
+            <button type="button" disabled={meals.length >= MAX_MEALS}
+              onClick={() => { const last=[...meals].sort((a,b)=>String(a.time).localeCompare(String(b.time))).pop(); const t=last?addHours(last.time,2):"12:00"; addAtTime(t); }}
+              style={{ ...pill, alignSelf: "stretch", padding: "10px 14px", fontSize: 13, minHeight: 42, marginTop: 6, opacity: meals.length>=MAX_MEALS?0.3:1 }}>
+              + Add meal
+            </button>
           </div>
 
           {extraEntries.length > 0 && (
@@ -442,87 +416,8 @@ function WeekStrip({ date, today, onDateChange }) {
   );
 }
 
-// The day as a timeline: hourly slots 6 AM-11 PM, each meal shown at
-// its time (a 3:30 PM meal sits under the 3 PM slot, above 4 PM).
-// Sections arrive in display order -- chronological after any time
-// change, or the hand-dragged manual order -- and slots are emitted
-// monotonically around them, so a manual order is never overridden by
-// the timeline itself. Meals before 6 AM / after 11 PM sit above the
-// first / below the last slot.
-const TIMELINE_HOURS = Array.from({ length: 18 }, (_, i) => i + 6); // 6..23
-
-function buildTimeline(displaySections) {
-  const items = [];
-  let slot = 0;
-  const emitSlotsThrough = (hour) => {
-    const hours = [];
-    while (slot < TIMELINE_HOURS.length && TIMELINE_HOURS[slot] <= hour) {
-      hours.push(TIMELINE_HOURS[slot]);
-      slot += 1;
-    }
-    // Consecutive empty hours collapse into one slim row (tap to expand
-    // to hourly + buttons) instead of 18 rows eating the screen.
-    if (hours.length) items.push({ type: "slots", hours });
-  };
-  for (const section of displaySections) {
-    const hour = Number(String(section.meal.time || "").slice(0, 2));
-    if (Number.isFinite(hour)) emitSlotsThrough(hour);
-    items.push({ type: "meal", section });
-  }
-  emitSlotsThrough(23);
-  return items;
-}
-
-// One hourly slot: time label, hairline, and a + that adds a meal at
-// exactly that time (tap the meal's time afterwards for :30 etc.).
-// Slim on purpose -- 18 of these share the page with the meal cards.
-function TimelineSlot({ hour, isNow, disabled, onAdd }) {
-  const label = formatTime(`${String(hour).padStart(2, "0")}:00`);
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 24 }}>
-      <span
-        style={{
-          width: 54, flexShrink: 0, textAlign: "right", fontSize: 10,
-          fontWeight: isNow ? 900 : 700, color: isNow ? "#0a0a0a" : "#bbb",
-          whiteSpace: "nowrap",
-        }}
-      >
-        {isNow ? "● " : ""}{label}
-      </span>
-      <span aria-hidden="true" style={{ flex: 1, borderTop: `1px solid ${isNow ? "#0a0a0a" : "#e8e8e8"}` }} />
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onAdd}
-        aria-label={`Add meal at ${label}`}
-        title={disabled ? `${MAX_MEALS} meals is the max` : `Add meal at ${label}`}
-        style={{
-          width: 26, height: 26, flexShrink: 0, borderRadius: 999,
-          border: "1.5px solid #e8e8e8", background: "#fff", color: "#0a0a0a",
-          fontSize: 17, fontWeight: 800, lineHeight: 1, cursor: "pointer",
-          fontFamily: "inherit", touchAction: "manipulation",
-          opacity: disabled ? 0.25 : 1, padding: 0,
-        }}
-      >
-        +
-      </button>
-    </div>
-  );
-}
-
-// A run of empty hours as one slim row; tap to reveal hourly + buttons.
-function CollapsedSlots({ hours, onExpand }) {
-  const first = formatTime(`${String(hours[0]).padStart(2, "0")}:00`);
-  const last = formatTime(`${String(hours[hours.length - 1]).padStart(2, "0")}:00`);
-  return (
-    <button type="button" onClick={onExpand} aria-label={`Show add-meal times from ${first} to ${last}`}
-      style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 26, width: "100%", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }}>
-      <span style={{ width: 54, flexShrink: 0, textAlign: "right", fontSize: 10, fontWeight: 700, color: "#bbb", whiteSpace: "nowrap" }}>{first}</span>
-      <span aria-hidden="true" style={{ flex: 1, borderTop: "1px dashed #e8e8e8" }} />
-      <span style={{ fontSize: 10, fontWeight: 800, color: "#bbb", whiteSpace: "nowrap" }}>+ add meal · {first}–{last} ▾</span>
-    </button>
-  );
-}
+function mealGap(a,b){const m=(t)=>{const[h,mm]=String(t||"").split(":").map(Number);return h*60+mm};const d=m(b.time)-m(a.time);if(!(d>0))return null;const h=Math.floor(d/60),mm=d%60;return h?`${h}h${mm?` ${mm}m`:""}`:`${mm}m`;}
+function addHours(time,h){const[hh,mm]=String(time||"12:00").split(":").map(Number);const t=Math.min(23*60+30,hh*60+mm+h*60);return `${String(Math.floor(t/60)).padStart(2,"0")}:${String(t%60).padStart(2,"0")}`;}
 
 // Carb/fat timing, same state as the Settings toggle -- changing it here
 // re-solves the day immediately (preview grams above update, Calculate
